@@ -1,88 +1,141 @@
-<h1 align="center">Lertick</h1>
+# scx_lertick
 
-<p align="center">A Linux CPU scheduler that learns inside the kernel.</p>
+This is a single user-defined scheduler used within [`sched_ext`](https://github.com/sched-ext/scx/tree/main), which is a Linux kernel feature which enables implementing kernel thread schedulers in BPF and dynamically loading them. [Read more about `sched_ext`](https://github.com/sched-ext/scx/tree/main).
 
-<p align="center">
-  <a href="https://github.com/Denny-Lin/lertick/actions/workflows/docs.yml"><img src="https://github.com/Denny-Lin/lertick/actions/workflows/docs.yml/badge.svg?branch=main" alt="CI status" /></a>
-</p>
+## Overview
 
-## Performance
+`scx_lertick` is an experimental weighted vtime scheduler that learns
+scheduling choices from how tasks behave. The first, and so far the only
+one, is which CPU to suggest on a synchronous wakeup. The CPU handling
+the wakeup can suit the wakee if the waker soon blocks. An idle CPU can
+suit it if the waker goes on running. Each waker thread learns on its
+own, so threads of one program can get different suggestions. The signal
+is the waker's voluntary context switch count, not wait times.
 
-Lertick was tested on 11 common scheduler benchmarks in an ARM64 virtual machine (Linux 7.0) with 4 and 8 CPUs. Compared with Linux's default scheduler (EEVDF), it is faster on `perf bench pipe`, `perf bench messaging` and hackbench, and has lower schbench wakeup latency. On 4 CPUs its schbench request latency with 4 message threads is 10% higher, as with the previous version. The rest are within 5% or better. It has not been tested on physical hardware yet.
+Fairness stays with the base, which charges and orders tasks by the same
+rules under all three choices. There is no starvation guard and no
+periodic scan.
 
-<p align="center">
-  <img src="docs/assets/lertick-scoreboard-cpu4.svg" alt="4 CPUs, 11 benchmarks. Against Linux EEVDF, Lertick is better on 7, the same on 3 and worse on 1. Against sched_ext schedulers, with an earlier Lertick version: scx_bpfland 9 better, 2 same, 0 worse; scx_lavd 8, 2 and 1; scx_p2dq 7, 2 and 2; scx_flash 8, 2 and 1." width="1120" />
-</p>
+On a PostgreSQL load that alternates reads and writes, the learned
+choice had more throughput and used less CPU time per transaction than
+either fixed choice. The costs include a higher read-write p99 than
+`current`. Against EEVDF, it used more CPU time per transaction in
+read-only runs, had less read-only throughput when bound to half of the
+CPUs, and took longer on hackbench.
 
-<p align="center">
-  <img src="docs/assets/lertick-scoreboard-cpu8.svg" alt="8 CPUs, 11 benchmarks. Against Linux EEVDF, Lertick is better on 8, the same on 3 and worse on 0. Against sched_ext schedulers, with an earlier Lertick version: scx_bpfland 8 better, 3 same, 0 worse; scx_lavd 4, 6 and 1; scx_p2dq 5, 6 and 0; scx_flash 8, 3 and 0." width="1120" />
-</p>
+The choice is an option of the same binary:
 
-<details>
-<summary><strong>Each benchmark against Linux EEVDF</strong></summary>
-
-<p align="center">
-  <img src="docs/assets/lertick-vs-eevdf-cpu4.svg" alt="4 CPUs, medians of 6 runs: Lertick is better than Linux EEVDF on perf messaging processes and threads, perf pipe, hackbench threads and 16 groups, and schbench wakeup latency with 1 thread and with 4 message threads; within 5% on schbench 1-thread request latency, schbench throughput and kernel compile; worse on schbench request latency with 4 message threads." width="1120" />
-</p>
-
-<p align="center">
-  <img src="docs/assets/lertick-vs-eevdf-cpu8.svg" alt="8 CPUs, medians of 6 runs: Lertick is better than Linux EEVDF on perf messaging processes and threads, perf pipe, hackbench threads and 16 groups, schbench wakeup latency with 1 thread and with 4 message threads, and kernel compile; within 5% on schbench request latency with 1 thread and with 4 message threads and schbench throughput; worse on none." width="1120" />
-</p>
-
-</details>
-
-<sub>Benchmarks: perf bench sched messaging and pipe, hackbench, schbench and a rebuild of kernel/sched. They were also used to choose between design variants. Lertick ran with its default settings. [How it was measured](results/deadline-ordering/README.md#how-results-are-measured) · [All runs](results/deadline-ordering/RECORD.md#stealable-cpu-queues-2026-11-19)</sub>
-
-## Get started
-
-You need a Linux kernel with sched_ext: `cat /sys/kernel/sched_ext/state` should print `disabled`. Switching schedulers needs no reboot.
-
-**1. Download**
-
-```sh
-git clone https://github.com/Denny-Lin/lertick.git
-cd lertick
+```
+scx_lertick                       # learned (default)
+scx_lertick --select-cpu current  # the CPU handling the wakeup
+scx_lertick --select-cpu idle     # an idle CPU first, if found
 ```
 
-**2. Install** (Ubuntu 24.04)
+It needs Linux 6.19 or later with `sched_ext`.
 
-```sh
-sudo apt-get update
-sudo apt-get install -y build-essential clang-18 llvm-18 pkg-config python3 \
-  libelf-dev zlib1g-dev libzstd-dev linux-tools-common "linux-tools-$(uname -r)"
-./deploy.sh install
+## Build
+
+This repository holds the scheduler's directory from
+[sched-ext/scx#3994](https://github.com/sched-ext/scx/pull/3994). It
+builds inside the scx tree, with the packages listed in
+[INSTALL.md](https://github.com/sched-ext/scx/blob/main/INSTALL.md):
+
+```
+git clone -b scx_lertick https://github.com/Denny-Lin/scx.git
+cd scx
+cargo build --locked --release -p scx_lertick
+sudo target/release/scx_lertick
 ```
 
-**3. Turn on** (now and at every boot)
+Ctrl-C stops it and returns tasks to the kernel's own scheduler. The
+earlier design, with its installer and results, is on the `old-version`
+branch.
 
-```sh
-lertick enable
-```
+## Design
 
-**4. Turn off** (Linux's default scheduler takes over immediately)
+Each task is charged for its run time in inverse proportion to its
+weight, clamped to 25 to 400 (about nice 6 to -6). It waits with a vtime
+key worked out from those charges, and a CPU tries to run the earliest
+key it can read reliably. A task that wakes is normally placed less than
+two slices behind the progress of the CPUs it may run on, so a long
+sleep earns little. The slice is 1 ms by default.
 
-```sh
-lertick disable
-```
+The learned choice applies to a synchronous wakeup of a task that can
+migrate and may run on every possible CPU. Each waker thread has two
+vote counters, one for after its switch count changed between two such
+wakeups and one for after it did not. They predict whether it will
+change before the next one. If not, the scheduler tries to claim an idle
+CPU. Otherwise, with too little history, or when no idle CPU is found,
+it suggests the CPU handling the wakeup. Another CPU can still run the
+task.
 
-**5. Check status**
+If such a task is woken without the synchronous flag, the scheduler
+suggests the CPU handling the wakeup. The kernel picks the CPU for a new
+task's first wakeup, and for every wakeup of a task that cannot migrate
+or may not run on every possible CPU.
 
-```sh
-lertick status
-```
+Every wakee is still queued by key, and no key or charge takes the
+prediction as an input. A wakee can wait in a different queue after a
+wrong prediction, but every CPU's complete scan visits that queue. The
+order is not strict. Among other things, the queue can decide ties, and
+on the last of four attempts a CPU can skip a head it cannot read
+reliably and run a later key. No rule bounds a single wait. The comments
+in `src/bpf/main.bpf.c` give the details.
 
-**6. Everything else**
+## Typical Use Case
 
-```sh
-lertick help
-```
+Servers whose tasks wake each other synchronously, such as database
+backends with many clients on the same machine. The performance of the
+three choices has been compared only on PostgreSQL.
 
-**Remove**
+## Results
 
-```sh
-lertick uninstall
-```
+In each run, 16 pgbench clients each did 75,000 read-only (RO) and 1,500
+read-write (RW) transactions, twice. Each value is the median log ratio
+of learned to fixed over 12 paired rounds, converted back to a
+percentage change. Latencies were sampled at 20%.
 
-If anything fails, Lertick stops and Linux's default scheduler keeps running.
+| Against | Throughput | CPU per transaction | RO p99 | RO p99.9 | RW p99 | RW p99.9 |
+|---|---:|---:|---:|---:|---:|---:|
+| `idle` | +2.50% | -2.79% | -1.17% | -5.48% | -3.14% | -3.41% |
+| `current` | +6.37% | -5.48% | -21.62% | -12.60% | +8.15% | +7.59% |
 
-[Documentation](docs/README.md) · [Other distributions](docs/INSTALL.md) · [Report a bug](https://github.com/Denny-Lin/lertick/issues/new?template=bug_report.yml) · License: GPL-2.0-only ([details](docs/legal/THIRD_PARTY.md))
+The learned choice had more throughput and used less CPU time per
+transaction in every round. Against `current` its RW p99 rose past the
+5% limit set before the runs. CPU time is the VM's busy time. Taken as
+the CPU capacity less idle, iowait and steal, it is -6.67% against
+`idle` and -5.36% against `current`. No choice was paired against
+itself, so the noise in these ratios is not known.
+
+Fairness was checked in two ways:
+
+- An offline replay of the scheduler's code, with stand-ins for the
+  kernel, made all 4,102 scored predictions of each learned run wrong. A
+  low-weight task kept getting CPU time, and its longest gap in replay
+  steps was the same as with either fixed choice. This does not cover
+  real concurrency.
+- With three busy workers per CPU on 1 to 8 CPUs, at equal weights and
+  at nice 0, 3 and 6, the lowest CPU time per `sched_ext` weight was at
+  least 99.6% of the highest in every 4 s run.
+
+Each of these ran once against EEVDF:
+
+- hackbench took 1.7 to 1.8 times as long, and
+  `perf bench sched messaging` 1.7 times.
+- schbench had 5% more requests per second, but a request p99 of 30.2 ms
+  against 23.4 ms.
+- Read-only PostgreSQL on all 8 CPUs had 5% more throughput and a lower
+  p99.9, 0.614 ms against 0.738 ms, but used 28% more CPU per
+  transaction, or 16% by the second CPU measure above.
+- Bound to 4 of the 8 CPUs, where the learned choice does not apply, it
+  had 30% less throughput, a higher p99.9, 0.628 ms against 0.292 ms,
+  and used 43% more CPU per transaction.
+- With 2,200 busy tasks pinned to two CPUs, a probe pinned to the same
+  two took 1.5 s from launch to its first clock read against 0.2 s. Its
+  longest gap between reads was 2.2 s against 3.3 s.
+
+## Production Ready?
+
+No. `scx_lertick` has been measured only on one arm64 VM with 8 vCPUs
+and Linux 7.0. It does not apply cgroup weights, and large machines are
+untested.

@@ -1,3 +1,0 @@
-Traceback (most recent call last):
-  File "<stdin>", line 113, in <module>
-AssertionError: (0, 'Lerwatt integration configured: auto\n', '')
