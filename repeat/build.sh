@@ -17,6 +17,23 @@ for tag in base "$arm"; do
   sed -n '/^static __always_inline bool head_key(/,/^}/p; /^__noinline u64 earliest_allowed(/,/^}/p' "$src" > head.h
   cc -std=gnu11 -O2 -DOWNER=0 -I. -I"replay-$tag/clean" replay/heads.c -o heads
   ./heads
+  if [ "$arm" = departed ]; then
+    sed -n '/^__noinline bool move_found(/,/^}/p' "$src" > move.h
+    trial=0
+    if [ "$tag" = departed ]; then trial=1; fi
+    cc -std=gnu11 -O2 -Wall -Wextra -DDEPARTED=$trial -I. \
+        -I"replay-$tag/clean" replay/departed.c -o departure
+    ./departure
+    if [ "$tag" = departed ]; then
+      sed -n '/^__noinline bool move_found(/,/^}/p' base.c > move.h
+      cc -std=gnu11 -O2 -DDEPARTED=1 -I. -Ireplay-base/clean \
+          replay/departed.c -o departure-fault
+      rc=0
+      ./departure-fault 2> result/departure-fault.err || rc=$?
+      test "$rc" = 14
+      grep -Fx 'check 4 failed: calls == expected' <(sed 's/^line [0-9]* //' result/departure-fault.err)
+    fi
+  fi
   if [ "$tag" = snapshot ]; then
     sed -n '/^__noinline bool move_found(/,/^}/p' "$src" > snapshot.h
     cc -std=gnu11 -O2 -I. -I"replay-$tag/clean" replay/snapshot.c -o snapshot

@@ -173,6 +173,26 @@ def owner(src):
 		p = scx_bpf_dsq_peek(dsq);
 		if (!p) {''')
 
+def departed(src):
+    a = src.index('__noinline bool move_found(')
+    b = src.index('\n}', a) + 2
+    old = src[a:b]
+    new = replace(old, 'bpf_for_each(scx_dsq, p, dsq, 0) {\n',
+                  'bpf_for_each(scx_dsq, p, dsq, 0) {\n'
+                  '\t\tstruct scx_dispatch_q *q;\n\n')
+    new = replace(new, '\t\treturn scx_bpf_dsq_move(BPF_FOR_EACH_ITER, p,',
+                  '''		/*
+		 * Once this iterator's task has left the DSQ, even a
+		 * reenqueue here is past the iterator's cutoff. The
+		 * kernel still handles races after this observation.
+		 */
+		q = READ_ONCE(p->scx.dsq);
+		if (!q || q->id != dsq)
+			return false;
+		return scx_bpf_dsq_move(BPF_FOR_EACH_ITER, p,''')
+    return replace(src, old, new)
+
+
 def snapshot(src):
     # A peek cannot authorize the move. Keep an iterator and the kernel's cutoff.
     a = src.index('__noinline bool move_found(')
@@ -227,7 +247,7 @@ out:
 
 variants = {
     'snapshot': snapshot, 'prefwalk': prefwalk, 'wordloop': wordloop,
-    'splitwalk': splitwalk, 'move': local_move, 'scan': scan,
+    'splitwalk': splitwalk, 'departed': departed, 'move': local_move, 'scan': scan,
     'progress': progress, 'owner': owner,
 }
 base = Path('base.c').read_bytes()

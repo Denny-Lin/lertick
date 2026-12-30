@@ -38,6 +38,10 @@ def spec():
         start = source.index('/* SLOW_START */')
         end = source.index('/* SLOW_END */') + len('/* SLOW_END */')
         source = source[:start]+source[end:]
+        for name in ('dsq_start', 'dsq', 'ndsq'):
+            source = re.sub(r'^\s*(?:clear\(@'+name+r'\)|delete\(@'+name+r'\[cpu\]\));\n',
+                            '', source, flags=re.M)
+            source = source.replace('@'+name+'[cpu]', '0')
     Path('result/move.bt').write_text(source)
     Path('result/slowpath.txt').write_text(' '.join(calls.values())+'\n')
     print('SLOWPATH', *calls.values(), flush=True)

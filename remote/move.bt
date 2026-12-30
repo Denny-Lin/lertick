@@ -14,6 +14,7 @@ fentry:scx_bpf_dsq_move
 			$it = (struct bpf_iter_scx_dsq_kern *)args.it__iter;
 			@start[cpu] = nsecs;
 			@lock[cpu] = (uint64)&$it->dsq->lock;
+			@left[cpu] = (uint64)$p->scx.dsq != (uint64)$it->dsq;
 		}
 	}
 }
@@ -21,7 +22,7 @@ fentry:scx_bpf_dsq_move
 fentry:raw_spin_rq_lock_nested
 /@start[cpu]/
 {
-	$rq = (struct rq *)arg0;
+	$rq = args.rq;
 	@rq_start[cpu] = nsecs;
 	@rq_home[cpu] = $rq->cpu == cpu;
 }
@@ -73,11 +74,13 @@ fexit:scx_bpf_dsq_move
 		@dsq_slow[$ok] = sum(@dsq[cpu]);
 		@other[$ok] = sum($total - $parts);
 		@source_calls[$ok] = sum(@naway[cpu]);
+		@changed_at_entry[$ok] = sum(@left[cpu]);
 		@return_calls[$ok] = sum(@nhome[cpu]);
 		@dsq_calls[$ok] = sum(@ndsq[cpu]);
 	}
 	delete(@start[cpu]);
 	delete(@lock[cpu]);
+	delete(@left[cpu]);
 	delete(@home[cpu]);
 	delete(@away[cpu]);
 	delete(@dsq[cpu]);
@@ -90,6 +93,7 @@ END
 {
 	clear(@start);
 	clear(@lock);
+	clear(@left);
 	clear(@rq_start);
 	clear(@rq_home);
 	clear(@dsq_start);

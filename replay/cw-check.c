@@ -167,6 +167,8 @@ static void host_insert(struct task_struct *p, u64 id, u64 slice, u64 vtime)
 	p->scx.slice	   = slice;
 	p->scx.runnable_at = host_now / (4 * Q);	/* a 4 ms jiffy */
 	p->dsq		   = id;
+	p->sampled.id = id;
+	p->scx.dsq = &p->sampled;
 	for (j = q->n; j > 0 && (s64)(q->t[j - 1]->scx.dsq_vtime - vtime) > 0;
 	     j--)
 		q->t[j] = q->t[j - 1];
@@ -188,6 +190,7 @@ static void dsq_remove(struct task_struct *p)
 		q->t[j] = q->t[j + 1];
 	q->n--;
 	p->dsq = SCX_DSQ_INVALID;
+	p->scx.dsq = NULL;
 }
 
 static struct task_struct *dsq_head(u64 id)
