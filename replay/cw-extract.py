@@ -126,6 +126,10 @@ def main():
         sys.exit("shift_index() not extracted once")
     if a.mutate:
         old, new = MUTANTS[a.mutate]
+        if a.mutate == "skip-remote-pref" and not logic.count(old):
+            # The bounded walk visits exactly the same remote queues.
+            old = "\t\tif (fold_head(PREFERRED_DSQ(i), cpu"
+            new = "\t\tif (false && fold_head(PREFERRED_DSQ(i), cpu"
         if logic.count(old) != 1:
             sys.exit(f"mutant {a.mutate}: its text {logic.count(old)} times")
         logic = logic.replace(old, new)

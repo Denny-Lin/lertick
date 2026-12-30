@@ -56,6 +56,25 @@ def scan(src):
     return replace(src, 'bpf_for(i, 0, LIST_WORDS) {',
                    'for (i = 0; i < LIST_WORDS; i++) {')
 
+def prefwalk(src):
+    # The current CPU was already read before this loop.
+    src = replace(src, 'bpf_for(i, 0, cpus) {\n\t\tif (i != (u32)cpu &&\n'
+                       '\t\t    fold_head(PREFERRED_DSQ(i)',
+                  'if (cpus <= 1)\n\t\tgoto out;\n'
+                  '\tbpf_for(j, 0, cpus - 1) {\n'
+                  '\t\ti = j + (j >= (u32)cpu);\n'
+                  '\t\tif (fold_head(PREFERRED_DSQ(i)')
+    return replace(src, 'bool last = sc->last, whole = true;\n\tu32 i;',
+                   'bool last = sc->last, whole = true;\n\tu32 i, j;')
+
+
+def wordloop(src):
+    # Four words, with the original numeric iterator for the bits.
+    return replace(src, 'bpf_for(i, 0, LIST_WORDS) {',
+                   '#ifdef __clang__\n\t#pragma clang loop unroll(disable)\n#endif\n'
+                   '\tfor (i = 0; i < LIST_WORDS; i++) {')
+
+
 def progress(src):
     # Reuse the existing padding. Leave the generic walk unchanged for larger masks.
     src = replace(src, 'u32\t\t\t   pad;', 'u32\t\t\t   members;')
@@ -161,7 +180,7 @@ out:
 	return moved;
 }''')
 
-variants = {'snapshot': snapshot, 'move': local_move, 'scan': scan, 'progress': progress, 'owner': owner}
+variants = {'snapshot': snapshot, 'prefwalk': prefwalk, 'wordloop': wordloop, 'move': local_move, 'scan': scan, 'progress': progress, 'owner': owner}
 base = Path('base.c').read_bytes()
 if hashlib.sha256(base).hexdigest() != 'de552c3acc8bf143c64eebe98b71598ea794560786c3b19c4d5178fdd299f890':
     raise ValueError('source mismatch')

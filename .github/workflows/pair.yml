@@ -2,7 +2,7 @@ name: One isolated F change
 on:
   push:
     branches: ['bench/lertick-fcost-1230']
-    paths: ['.github/workflows/pair.yml', 'bench/arm', 'bench/paired.py', 'bench/candidate.py', 'replay/**']
+    paths: ['.github/workflows/pair.yml', 'bench/arm', 'bench/paired.py']
 permissions:
   contents: read
 jobs:
