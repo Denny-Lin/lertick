@@ -18,24 +18,33 @@ linux-lab/scripts/config --file "$cfg" \
   -e SMP -e HYPERVISOR_GUEST -e KVM_GUEST -e PARAVIRT -e PARAVIRT_SPINLOCKS \
   -e SCHED_CLASS_EXT -e BPF -e BPF_SYSCALL -e BPF_JIT \
   -e BPF_JIT_ALWAYS_ON -e BPF_EVENTS -e CGROUPS -e CGROUP_BPF \
-  -e FTRACE -e FUNCTION_TRACER -e DYNAMIC_FTRACE -e KPROBE_EVENTS \
+  -e PERF_EVENTS -e KPROBES -e FTRACE -e FUNCTION_TRACER -e DYNAMIC_FTRACE -e KPROBE_EVENTS \
   -e IKCONFIG -e IKCONFIG_PROC -e SYSFS -e PROC_FS -e DEVTMPFS \
-  -e TMPFS -e BLK_DEV_INITRD -e RD_GZIP -e SYSVIPC -e UNIX \
+  -e TMPFS -e BLK_DEV_INITRD -e RD_GZIP -e SYSVIPC -e NET -e UNIX \
   -e TTY -e SERIAL_8250 -e SERIAL_8250_CONSOLE
 make -C linux-lab O="$out" olddefconfig
-for c in KVM_GUEST PARAVIRT_SPINLOCKS SCHED_CLASS_EXT BPF_SYSCALL BPF_JIT DEBUG_INFO_BTF CGROUP_BPF \
-    BPF_EVENTS DYNAMIC_FTRACE DEVTMPFS TMPFS RD_GZIP SYSVIPC UNIX SERIAL_8250_CONSOLE; do
-    grep -qx "CONFIG_$c=y" "$cfg"
-done
-grep -qx '# CONFIG_MODULES is not set' "$cfg"
-cp "$cfg" kernel-images/config
-make -s -C linux-lab O="$out" kernelrelease > kernel-images/release
-test "$(cat kernel-images/release)" = 7.0.0-rqwait
+cp "$cfg" kernel-evidence/config
 {
     git -C linux-lab rev-parse HEAD
     gcc --version
     pahole --version
-} > kernel-evidence/toolchain
+} | tee kernel-evidence/toolchain
+bad=0
+for c in KVM_GUEST PARAVIRT_SPINLOCKS SCHED_CLASS_EXT BPF_SYSCALL BPF_JIT DEBUG_INFO_BTF CGROUP_BPF \
+    BPF_EVENTS DYNAMIC_FTRACE DEVTMPFS TMPFS RD_GZIP SYSVIPC UNIX SERIAL_8250_CONSOLE; do
+    if ! grep -qx "CONFIG_$c=y" "$cfg"; then
+        echo "missing CONFIG_$c=y" >&2
+        bad=1
+    fi
+done
+if ! grep -qx '# CONFIG_MODULES is not set' "$cfg"; then
+    echo "CONFIG_MODULES must be disabled" >&2
+    bad=1
+fi
+test "$bad" = 0
+cp "$cfg" kernel-images/config
+make -s -C linux-lab O="$out" kernelrelease | tee kernel-images/release kernel-evidence/release
+test "$(cat kernel-images/release)" = 7.0.0-rqwait
 make -C linux-lab O="$out" -j"$(nproc)" bzImage > kernel-evidence/base.log 2>&1 || {
     tail -100 kernel-evidence/base.log
     exit 1
