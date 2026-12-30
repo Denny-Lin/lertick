@@ -50,7 +50,13 @@ out:
 	return moved;
 }''')
 
-variants = {'move': local_move}
+def scan(src):
+    # Four words of published list IDs, regardless of CPU count. The
+    # 64-bit walk inside a nonempty word remains a numeric BPF iterator.
+    return replace(src, 'bpf_for(i, 0, LIST_WORDS) {',
+                   'for (i = 0; i < LIST_WORDS; i++) {')
+
+variants = {'move': local_move, 'scan': scan}
 base = Path('base.c').read_bytes()
 if hashlib.sha256(base).hexdigest() != 'de552c3acc8bf143c64eebe98b71598ea794560786c3b19c4d5178fdd299f890':
     raise ValueError('source mismatch')
