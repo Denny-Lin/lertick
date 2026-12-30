@@ -1,0 +1,75 @@
+name: One isolated F change
+on:
+  push:
+    branches: ['bench/lertick-fcost-1230']
+    paths: ['.github/workflows/pair.yml', 'bench/arm', 'bench/paired.py', 'bench/candidate.py', 'replay/**']
+permissions:
+  contents: read
+jobs:
+  measure:
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [ubuntu-26.04, ubuntu-26.04-arm]
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 17
+    env:
+      BPF_CLANG: clang-20
+      CARGO_INCREMENTAL: 0
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: Denny-Lin/scx
+          ref: 0bf0da8aae16474053fe8e782303be1a683be26a
+          path: scx
+          persist-credentials: false
+      - name: Source and tooling
+        run: |
+          set -euo pipefail
+          test "$(git -C scx rev-parse HEAD)" = 0bf0da8aae16474053fe8e782303be1a683be26a
+          destination=scx/scheds/experimental/scx_lertick
+          diff -ru src "$destination/src"
+          for f in Cargo.toml build.rs LICENSE; do cmp "$f" "$destination/$f"; done
+          cp -R src "$destination/"
+          cp Cargo.toml build.rs LICENSE "$destination/"
+          mkdir result
+          uname -mr | tee result/kernel
+          grep -x disabled /sys/kernel/sched_ext/state
+          cat /sys/devices/system/cpu/{possible,online}
+          sudo apt-get -o Acquire::Retries=3 update -qq
+          sudo apt-get install -y --no-install-recommends clang-20 llvm-20 libclang-20-dev libelf-dev libbpf-dev libzstd-dev libcap-ng-dev pkg-config protobuf-compiler postgresql postgresql-client rt-tests
+          cc -Wall -Wextra -Werror -O2 bench/snap.c -lbpf -o snap
+          python3 -m py_compile bench/*.py
+      - name: Build and replay both sources
+        run: |
+          set -euo pipefail
+          src=scx/scheds/experimental/scx_lertick/src/bpf/main.bpf.c
+          cp "$src" base.c
+          echo 'de552c3acc8bf143c64eebe98b71598ea794560786c3b19c4d5178fdd299f890  base.c' | sha256sum -c -
+          arm=$(cat bench/arm)
+          python3 bench/candidate.py "$arm"
+          export FC_TREE="$PWD/scx"
+          for tag in base "$arm"; do
+            mkdir -p bin/"$tag"
+            cp "$tag.c" "$src"
+            bash replay/run.sh "replay-$tag"
+            bash replay/long.sh "$tag"
+            cp long-"$tag"/clean.out "result/$tag-long.txt"
+            (cd scx && cargo fmt --check -p scx_lertick && cargo build --release --locked -p scx_lertick && cargo test --release --locked -p scx_lertick)
+            cp scx/target/release/scx_lertick bin/"$tag"/
+            sha256sum "$tag.c" bin/"$tag"/scx_lertick | tee -a result/hashes
+          done
+          cmp result/base-long.txt "result/$arm-long.txt"
+          test "$(sha256sum bin/*/* | cut -c1-64 | sort -u | wc -l)" = 2
+          git -C scx diff -- scheds/experimental/scx_lertick > "result/$arm.diff"
+      - name: Compare with the same uninstrumented scheduler and native
+        run: sudo -n env PYTHONDONTWRITEBYTECODE=1 python3 -u bench/paired.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pair-${{ matrix.image }}
+          path: result
+          retention-days: 30
