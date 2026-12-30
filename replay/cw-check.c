@@ -92,6 +92,8 @@ static u32 host_kicks;
 static u64 host_alone;		/* F's list_alone, the one slot */
 static struct found_key host_found;
 static u32 host_found_lookups;
+static u32 host_state_lookups;
+static bool host_no_state;
 static u32 select_mode = LERTICK_SELECT_LEARN;
 static u64 slice_ns = Q;
 static u32 found_vtime;
@@ -432,8 +434,10 @@ static struct list_slot host_slots[LIST_SLOTS + 1];
 
 static void *host_lookup(const void *map, u32 key)
 {
-	if (map == &cpu_states)
-		return key < host_n ? &host_cs[key] : NULL;
+	if (map == &cpu_states) {
+		host_state_lookups++;
+		return !host_no_state && key < host_n ? &host_cs[key] : NULL;
+	}
 	if (map == &list_slots)
 		return key <= LIST_SLOTS ? &host_slots[key] : NULL;
 	if (map == &list_alone)
@@ -484,6 +488,8 @@ static void reset(u32 n)
 	memset(host_stats, 0, sizeof(host_stats));
 	select_mode = LERTICK_SELECT_LEARN;
 	host_alone = host_errors = host_kicks = host_found_lookups = 0;
+	host_state_lookups = 0;
+	host_no_state = false;
 	host_gets = host_puts = 0;
 	host_current	= NULL;
 	host_this	= 0;

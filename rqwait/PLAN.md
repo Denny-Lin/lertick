@@ -24,3 +24,9 @@ with matching probes only in separate diagnostic windows. Report both time
 per valid call and aggregate wait per transaction. Require improvement
 beyond the repeated baseline, no loss of service, and unchanged scheduler
 rules before proposing adoption. See [the paired plan](../repeat/PLAN.md).
+
+A separate shiftarg trial passes the current CPU state pointer already
+looked up by the scan. It still reads each field at the original point.
+The pointer stays nullable and the other CPUs' lookups stay separate.
+The replay checks all-CPU and prev-only paths with and without CPU state.
+An unchanged F held to the trial lookup count must exit at that check.

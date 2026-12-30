@@ -32,6 +32,21 @@ for tag in base "$arm"; do
       grep -Fx 'found lookup count: 2, expected 1' result/scan-result-fault.err
     fi
   fi
+  if [ "$arm" = shiftarg ]; then
+    expected=2
+    if [ "$tag" = shiftarg ]; then expected=1; fi
+    cc -std=gnu11 -O2 -DSTATE_LOOKUPS=$expected -I"replay-$tag/clean" \
+        replay/scan-state.c -o scan-state
+    ./scan-state
+    if [ "$tag" = base ]; then
+      cc -std=gnu11 -O2 -DSTATE_LOOKUPS=1 -I"replay-base/clean" \
+          replay/scan-state.c -o scan-state-fault
+      rc=0
+      ./scan-state-fault 2>result/scan-state-fault.err || rc=$?
+      test "$rc" = 46
+      grep -Fx 'state lookup count: 2, expected 1' result/scan-state-fault.err
+    fi
+  fi
   if [ "$arm" = departed ]; then
     sed -n '/^__noinline bool move_found(/,/^}/p' "$src" > move.h
     trial=0

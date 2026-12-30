@@ -96,6 +96,43 @@ def stackkey(src):
 ''')
 
 
+def shiftarg(src):
+    src = replace(src, '''__noinline u64 shared_shift(u32 list, s32 cpu, u64 f, bool whole)
+{
+	struct cpu_state *st = cpu_state(cpu);''', '''__noinline u64 shared_shift(u32 list, struct cpu_state *st, u64 f, bool whole)
+{''')
+    for old, new in (
+        ('list_shift(u32 list, s32 cpu, u64 f, bool whole)',
+         'list_shift(u32 list, struct cpu_state *st, u64 f, bool whole)'),
+        ('return shared_shift(list, cpu, f, whole);',
+         'return shared_shift(list, st, f, whole);'),
+        ('u64 at, u32 list, s32 cpu, bool whole)',
+         'u64 at, u32 list, struct cpu_state *st,\n\t\t\t\t       bool whole)'),
+        ('cmp = list_shift(list, cpu, f, whole);',
+         'cmp = list_shift(list, st, f, whole);'),
+        ('s32 cpu)\n{\n\tu64 raw, at = 0;',
+         's32 cpu, struct cpu_state *st)\n{\n\tu64 raw, at = 0;'),
+        ('weigh_head(sc, dsq, 0, 0, list, cpu, false);',
+         'weigh_head(sc, dsq, 0, 0, list, st, false);'),
+        ('weigh_head(sc, dsq, raw, at, list, cpu, true);',
+         'weigh_head(sc, dsq, raw, at, list, st, true);'),
+        ('u32 cpus)\n{\n\tu64 best = PREFERRED_DSQ(cpu)',
+         'u32 cpus, struct cpu_state *st)\n{\n\tu64 best = PREFERRED_DSQ(cpu)'),
+        ('weigh_head(sc, best, raw, at, all, cpu, whole);',
+         'weigh_head(sc, best, raw, at, all, st, whole);'),
+        ('weigh(&sc, CPU_DSQ(cpu), LIST_ONE + (u32)cpu, cpu);',
+         'weigh(&sc, CPU_DSQ(cpu), LIST_ONE + (u32)cpu, cpu, st);'),
+        ('weigh_all(&sc, LIST_ALL, cpu, cpus);',
+         'weigh_all(&sc, LIST_ALL, cpu, cpus, st);'),
+        ('weigh(&sc, LIST_DSQ(list), list, cpu);',
+         'weigh(&sc, LIST_DSQ(list), list, cpu, st);'),
+        ('list_shift(plist, cpu, pk, true);',
+         'list_shift(plist, st, pk, true);'),
+    ):
+        src = replace(src, old, new)
+    return src
+
+
 def prefwalk(src):
     # The current CPU was already read before this loop.
     src = replace(src, 'bpf_for(i, 0, cpus) {\n\t\tif (i != (u32)cpu &&\n'
@@ -286,7 +323,7 @@ out:
 }''')
 
 variants = {
-    'foundarg': foundarg, 'stackkey': stackkey,
+    'foundarg': foundarg, 'stackkey': stackkey, 'shiftarg': shiftarg,
     'snapshot': snapshot, 'prefwalk': prefwalk, 'wordloop': wordloop,
     'splitwalk': splitwalk, 'departed': departed, 'move': local_move, 'scan': scan,
     'progress': progress, 'owner': owner,
