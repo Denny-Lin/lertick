@@ -4,11 +4,16 @@ import sys
 import os
 from run import check, get, measure, postgres
 
-trial, repetition = sys.argv[1:]
+check(len(sys.argv) in (3, 4), 'expected trial, replica, and optional duration')
+trial, repetition = sys.argv[1:3]
+duration_arg = sys.argv[3] if len(sys.argv) == 4 else '6'
+check(duration_arg in ('6', '30'), 'invalid duration')
+seconds = int(duration_arg)
 check(trial in ('snapshot', 'prefwalk', 'wordloop', 'splitwalk', 'departed', 'foundarg', 'stackkey', 'shiftarg', 'chargearg', 'blockwalk', 'blockcall', 'barrierreg', 'mapreuse') and repetition in ('1', '2'),
       'invalid experiment')
 check(os.sched_getaffinity(0) == set(range(4)), '4 vCPU required')
 print('RUNNER', trial, repetition, os.uname().machine, os.uname().release)
+print('PG-SECONDS', seconds)
 # EEVDF bookends, a first F/F comparison and four opposite-order pairs.
 orders = ('E A A A B B A B A A B E', 'E A A B A A B A B B A E')
 for width in (2, 4):
@@ -16,6 +21,6 @@ for width in (2, 4):
     with postgres(f'0-{width-1}') as client:
         for i, arm in enumerate(order):
             tag = {'E': 'E', 'A': 'base', 'B': trial}[arm]
-            measure(tag, f'pg{width-1}-{i:02d}-{tag}', 6, client)
+            measure(tag, f'pg{width-1}-{i:02d}-{tag}', seconds, client)
 check(get('state') == 'disabled', 'cleanup')
 print('FINISHED disabled')

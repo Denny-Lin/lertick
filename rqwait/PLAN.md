@@ -174,3 +174,12 @@ largest absolute F/F difference of these two runs. Busy CPU/transaction
 and both tails must not increase, and workers must receive service without
 a repeated deterioration in share or progress gap. Report the short and
 sustained estimates separately.
+
+Check the same thirty-second window on native runners as a separate
+replication from the eight-vCPU guest. Keep both original masks, two
+runner allocations per architecture, EEVDF bookends and the same
+F/trial pair order. Require the original native gate at each width
+(all four positive medians, at least 12/16 faster pairs, pooled gain
+above the largest F/F and non-increased CPU and both tails). Changing
+host placement and measured duration could affect the signal, so keep
+these results separate from the short native and guest comparisons.

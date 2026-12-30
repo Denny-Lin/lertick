@@ -11,6 +11,9 @@ on:
       repetitions:
         type: string
         default: '[1, 2]'
+      pg-seconds:
+        type: number
+        default: 6
 permissions:
   contents: read
 jobs:
@@ -22,7 +25,7 @@ jobs:
         arm: ${{ fromJSON(inputs.trials) }}
         repeat: ${{ fromJSON(inputs.repetitions) }}
     runs-on: ${{ matrix.image }}
-    timeout-minutes: 17
+    timeout-minutes: ${{ inputs.pg-seconds == 30 && 27 || 17 }}
     env:
       BPF_CLANG: clang-20
       CARGO_INCREMENTAL: 0
@@ -59,10 +62,11 @@ jobs:
         env:
           TRIAL: ${{ matrix.arm }}
       - name: Paired PostgreSQL on this runner
-        run: sudo -n env PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=bench python3 -u repeat/native.py "$TRIAL" "$REPEAT"
+        run: sudo -n env PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=bench python3 -u repeat/native.py "$TRIAL" "$REPEAT" "$PG_SECONDS"
         env:
           TRIAL: ${{ matrix.arm }}
           REPEAT: ${{ matrix.repeat }}
+          PG_SECONDS: ${{ inputs.pg-seconds }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
