@@ -30,3 +30,24 @@ looked up by the scan. It still reads each field at the original point.
 The pointer stays nullable and the other CPUs' lookups stay separate.
 The replay checks all-CPU and prev-only paths with and without CPU state.
 An unchanged F held to the trial lookup count must exit at that check.
+
+## A kernel-only isolation
+
+Use upstream Linux 84a0d325b0b7's remote-success unlink in a disposable
+v7.0 KVM guest. Both locks already cover the operation; the expected
+effect is one fewer source DSQ lock acquisition while holding the source
+runqueue on a successful move. Any reduction in failed movers' source
+runqueue wait is indirect. The same F executable runs on both kernels.
+The kernel compiler, configuration, initramfs and boot arguments other
+than the arm are held fixed within each runner.
+
+Two runners use opposite boot order. Each has F/F and patched/patched
+pairs to estimate boot-to-boot noise and both directions of the A/B
+comparison. Each boot gives three untraced PG windows and a separate
+traced window. Compare PG throughput, tail latency and busy CPU per
+transaction on the 4-of-8 mask, plus measured source-rq contention.
+Both images also run the equal/mixed worker masks for 1–8 CPUs and
+EEVDF controls in separate guests. The queued-spin probe excludes the pending-bit fast path. The guests
+use the same native queued spinlock path (`nopvspin`), and a missing or
+zero source-lock sample cannot establish a reduction. No experiment changes a kernel on
+the GitHub host or on the user's machine.

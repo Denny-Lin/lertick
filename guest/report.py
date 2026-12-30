@@ -11,6 +11,8 @@ s=Path(sys.argv[1]).read_text()
 require('GUEST-EXIT 0' in s and 'SHARE-FINISHED' in s, 'incomplete')
 if len(sys.argv) == 2:
     order = ['base', 'move', 'progress', 'owner', 'E']
+elif sys.argv[2:] == ['--base-only']:
+    order = ['base', 'E']
 elif sys.argv[2:] == ['--snapshot']:
     order = ['base', 'snapshot', 'E']
 else:
