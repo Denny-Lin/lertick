@@ -1,0 +1,102 @@
+/* SPDX-License-Identifier: GPL-2.0 */
+/* Linux 7.0. Scope every lock timestamp to one sampled remote move. */
+BEGIN
+{
+	printf("REMOTE-READY\n");
+}
+
+fentry:scx_bpf_dsq_move
+{
+	$p = args.p;
+	if ($p->thread_info.cpu != cpu) {
+		@remote_calls = count();
+		if (rand % 32 == 0) {
+			$it = (struct bpf_iter_scx_dsq_kern *)args.it__iter;
+			@start[cpu] = nsecs;
+			@lock[cpu] = (uint64)&$it->dsq->lock;
+		}
+	}
+}
+
+fentry:raw_spin_rq_lock_nested
+/@start[cpu]/
+{
+	$rq = (struct rq *)arg0;
+	@rq_start[cpu] = nsecs;
+	@rq_home[cpu] = $rq->cpu == cpu;
+}
+
+fexit:raw_spin_rq_lock_nested
+/@rq_start[cpu]/
+{
+	$dt = nsecs - @rq_start[cpu];
+	if (@rq_home[cpu]) {
+		@home[cpu] += $dt;
+		@nhome[cpu]++;
+	} else {
+		@away[cpu] += $dt;
+		@naway[cpu]++;
+	}
+	delete(@rq_start[cpu]);
+	delete(@rq_home[cpu]);
+}
+
+/* SLOW_START */
+__LOCK_ENTRY__
+/@start[cpu] && (uint64)args.lock == @lock[cpu]/
+{
+	@dsq_start[cpu] = nsecs;
+}
+
+__LOCK_EXIT__
+/@dsq_start[cpu]/
+{
+	@dsq[cpu] += nsecs - @dsq_start[cpu];
+	@ndsq[cpu]++;
+	delete(@dsq_start[cpu]);
+}
+/* SLOW_END */
+
+fexit:scx_bpf_dsq_move
+/@start[cpu]/
+{
+	$ok = (uint64)retval & 1;
+	$total = nsecs - @start[cpu];
+	$parts = @home[cpu] + @away[cpu] + @dsq[cpu];
+	if (@rq_start[cpu] || @dsq_start[cpu] || $parts > $total) {
+		@invalid = count();
+	} else {
+		@calls[$ok] = count();
+		@t[$ok] = sum($total);
+		@source_rq[$ok] = sum(@away[cpu]);
+		@return_rq[$ok] = sum(@home[cpu]);
+		@dsq_slow[$ok] = sum(@dsq[cpu]);
+		@other[$ok] = sum($total - $parts);
+		@source_calls[$ok] = sum(@naway[cpu]);
+		@return_calls[$ok] = sum(@nhome[cpu]);
+		@dsq_calls[$ok] = sum(@ndsq[cpu]);
+	}
+	delete(@start[cpu]);
+	delete(@lock[cpu]);
+	delete(@home[cpu]);
+	delete(@away[cpu]);
+	delete(@dsq[cpu]);
+	delete(@nhome[cpu]);
+	delete(@naway[cpu]);
+	delete(@ndsq[cpu]);
+}
+
+END
+{
+	clear(@start);
+	clear(@lock);
+	clear(@rq_start);
+	clear(@rq_home);
+	clear(@dsq_start);
+	clear(@home);
+	clear(@away);
+	clear(@dsq);
+	clear(@nhome);
+	clear(@naway);
+	clear(@ndsq);
+}
