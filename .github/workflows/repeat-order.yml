@@ -1,0 +1,38 @@
+name: Check preferred read order, ties, and lost heads
+on:
+  push:
+    branches: ['bench/lertick-fcost-1230']
+    paths: ['.github/workflows/repeat-order.yml']
+permissions:
+  contents: read
+jobs:
+  order:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Exercise original, candidate and one off-by-one fault
+        run: |
+          set -euo pipefail
+          cp src/bpf/main.bpf.c base.c
+          python3 bench/candidate.py prefwalk
+          sed 's/i = j + (j >= (u32)cpu);/i = j + (j > (u32)cpu);/' prefwalk.c > fault.c
+          test "$(diff -U0 prefwalk.c fault.c | grep -c '^[+-][^+-]')" -eq 2
+          for arm in base prefwalk fault; do
+            python3 repeat/check-preferred.py "$arm.c" > repeat/preferred.h
+            cc -Wall -Wextra -Werror -std=c11 -O2 repeat/preferred.c -o check-preferred
+            rc=0
+            ./check-preferred > "$arm.out" 2> "$arm.err" || rc=$?
+            case "$arm" in
+              base|prefwalk)
+                test "$rc" -eq 0
+                grep -x '49536 preferred scan cases' "$arm.out"
+                test ! -s "$arm.err" ;;
+              fault)
+                test "$rc" -eq 44
+                grep -x 'preferred read order' "$arm.err" ;;
+            esac
+          done
+          cmp base.out prefwalk.out
