@@ -26,16 +26,21 @@ cd /tmp
 set -- $(cat /proc/cmdline)
 tag=
 workload=pg
+profile=regular
 for flag do
     case "$flag" in
         rqwait.kernel=base) tag=base ;;
         rqwait.kernel=unlink) tag=unlink ;;
         rqwait.workload=hackbench) workload=hackbench ;;
+        rqwait.profile=tail) profile=tail ;;
     esac
 done
 test -n "$tag"
 echo "RQWAIT-KERNEL $tag"
 echo "RQWAIT-WORKLOAD $workload"
+echo "RQWAIT-PROFILE $profile"
+trace_seconds=6
+if test "$profile" = tail; then trace_seconds=12; fi
 s=/sys/kernel/sched_ext
 uname -mr
 test "$(uname -r)" = 7.0.0-rqwait
@@ -103,7 +108,7 @@ for i in 1 2 3 4; do
     if test "$workload" = hackbench; then
         taskset 0xf /bin/hackbench -g 64 -l 1000 > summary
     elif test "$i" = 4; then
-        pg -n -S -s 10 -c 16 -j 4 -T 6 > summary
+        pg -n -S -s 10 -c 16 -j 4 -T "$trace_seconds" > summary
     else
         pg -n -S -s 10 -c 16 -j 4 -T 6 -l --sampling-rate=0.10 --log-prefix="lat-$i" > summary
     fi

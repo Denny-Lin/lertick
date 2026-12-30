@@ -11,6 +11,9 @@ on:
       workload:
         type: string
         default: pg
+      profile:
+        type: string
+        default: regular
 permissions:
   contents: read
   actions: read
@@ -75,6 +78,7 @@ jobs:
           IMAGE_RUN: ${{ inputs.image-run }}
           IMAGE_MANIFEST: ${{ inputs.image-manifest }}
           WORKLOAD: ${{ inputs.workload }}
+          PROFILE: ${{ inputs.profile }}
         run: |
           set -euo pipefail
           if test "$IMAGE_RUN" != "$GITHUB_RUN_ID"; then
@@ -83,7 +87,7 @@ jobs:
           printf '%s\n' "$IMAGE_RUN" > result/kernel-source-run
           cc -Wall -Wextra -Werror -O2 bench/snap.c -lbpf -o snap
           printf '%s\n' "${GITHUB_RUN_ID}" "${GITHUB_SHA}" > result/run
-          bash rqwait/kernel-kvm.sh "$REPLICA" "$WORKLOAD"
+          bash rqwait/kernel-kvm.sh "$REPLICA" "$WORKLOAD" "$PROFILE"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

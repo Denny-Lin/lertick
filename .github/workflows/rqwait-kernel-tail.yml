@@ -1,0 +1,15 @@
+name: Repeat paired kernel timing and measure long source runqueue waits
+on:
+  push:
+    branches: ['bench/lertick-fcost-1230']
+    paths: ['.github/workflows/rqwait-kernel-tail.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compare:
+    uses: ./.github/workflows/rqwait-kernel-bench.yml
+    with:
+      image-run: '52837761060'
+      image-manifest: 'ecbb46e7cd0cbcf840d866fef4ba4e119bf37ec17d1a4997e38708c426d2fd5d'
+      profile: tail

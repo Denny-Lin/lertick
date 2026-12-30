@@ -2,8 +2,9 @@
 set -euo pipefail
 test -c /dev/kvm
 workload=${2:-pg}
-case "$workload" in
-    pg|hackbench) ;;
+profile=${3:-regular}
+case "$workload:$profile" in
+    pg:regular|hackbench:regular|pg:tail) ;;
     *) exit 2 ;;
 esac
 case "${1:?replica}" in
@@ -30,7 +31,12 @@ awk '{for (i=1;i<=NF;i++) if ($i ~ /^\//) print $i}' result/ldd | sort -u \
     | while read -r lib; do cp -L --parents "$lib" rootfs/; done
 bash half8/pack.sh
 cp rqwait/kernel-init rootfs/init
-cp remote/move.bt rootfs/remote-move.bt
+if test "$profile" = tail; then
+    python3 rqwait/source-tail.py result/tail-move.bt
+    cp result/tail-move.bt rootfs/remote-move.bt
+else
+    cp remote/move.bt rootfs/remote-move.bt
+fi
 cp kernel-images/config rootfs/boot/config-7.0.0-rqwait
 cc -static -O2 -Wall -Wextra -pthread guest/share.c -o rootfs/bin/share
 echo "base E" > rootfs/cases
@@ -49,13 +55,14 @@ boot() {
     sudo -n timeout 400 qemu-system-x86_64 -nodefaults -no-reboot -display none \
         -serial stdio -monitor none -nic none -accel kvm -cpu host -smp 8 -m 4096 \
         -kernel "kernel-images/$kernel" -initrd "$image" \
-        -append "console=ttyS0,115200 quiet panic=1 nopvspin rqwait.kernel=$kernel rqwait.workload=$workload" \
+        -append "console=ttyS0,115200 quiet panic=1 nopvspin rqwait.kernel=$kernel rqwait.workload=$workload rqwait.profile=$profile" \
         | tr -d '\r' | tee "$log" | awk '/^RQWAIT-|^MOVE-|^tps = |^Time: |^WINDOW |^DONE |^SHARE-|^GUEST-|[Ii]nvalid|too large|error|Error|ERROR|WARNING|failed|panic|not found|denied/ {print; fflush()}'
     grep -qx SHARE-FINISHED "$log"
     grep -qx 'GUEST-EXIT 0' "$log"
     if test "$phase" = "$workload"; then
         grep -qx "RQWAIT-KERNEL $kernel" "$log"
         grep -qx "RQWAIT-WORKLOAD $workload" "$log"
+        grep -qx "RQWAIT-PROFILE $profile" "$log"
         test "$(grep -c '^MOVE-DONE ' "$log")" -eq 4
     else
         test "$(grep -c '^WINDOW ' "$log")" -eq 32

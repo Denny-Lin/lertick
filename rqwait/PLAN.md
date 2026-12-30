@@ -148,3 +148,15 @@ fixed work, plus source-rq wait per failed move and the estimated
 queued-wait time for one invocation. Require consistent paired gains
 beyond the controls on both runners and successful separate worker
 checks before calling a repeatable effect on hackbench.
+
+## Check whether long lock waits dominate the mean
+
+Repeat the matched-image PG pairs on two new runners. Keep all untraced
+windows at the original six seconds. Use twelve seconds only for the
+fourth, traced window. The trace adds separate counts and total time for
+source-rq waits above 16 µs after sampling finishes. Report the original
+all-sample mean, its portion from long samples and a secondary mean
+capped at 16 µs per sampled move. Apply the same formula to all arms and
+both return values. Keep every sample in the primary estimate. The cap
+checks sensitivity to infrequent long waits and does not identify their
+cause. The same throughput and service gates still apply.
