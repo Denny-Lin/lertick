@@ -1,0 +1,45 @@
+name: Check preferred queue blocks for 1 to 128 simulated CPU IDs
+on:
+  push:
+    branches: ['bench/lertick-fcost-1230']
+    paths: ['.github/workflows/rqwait-block-order.yml']
+permissions:
+  contents: read
+jobs:
+  order:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Compare direct preferred scan reads and choices
+        run: |
+          set -euo pipefail
+          mkdir result
+          cp src/bpf/main.bpf.c base.c
+          python3 bench/candidate.py blockcall
+          test "$(grep -cF 'i = block * 4 + j;' blockcall.c)" = 1
+          sed 's/i = block \* 4 + j;/i = block * 4 + (cpus % 4 ? j : (j + 1) % 4);/' blockcall.c > rotated.c
+          sha256sum base.c blockcall.c rotated.c > result/sources
+          for tag in base blockcall rotated; do
+            python3 repeat/check-preferred.py "$tag.c" > preferred.h
+            cc -std=gnu11 -O2 -Wall -Wextra -Werror -I. repeat/preferred.c -o preferred
+            rc=0
+            ./preferred > "result/$tag.out" 2> "result/$tag.err" || rc=$?
+            printf '%s\n' "$rc" > "result/$tag.rc"
+            if [ "$tag" = rotated ]; then
+              test "$rc" = 44
+              grep -Fx 'preferred read order' "result/$tag.err"
+            else
+              test "$rc" = 0
+              grep -Fx '49536 preferred scan cases' "result/$tag.out"
+            fi
+          done
+          cmp result/base.out result/blockcall.out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: block-order
+          path: result
+          retention-days: 30

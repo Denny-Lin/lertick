@@ -119,3 +119,10 @@ pooled increase above the largest absolute F/F observed on those
 three hosts. Keep the pooled CPU cost and both tail percentiles from
 increasing, and inspect steal. Require complete worker service with no repeatable worse share or gap at any
 mask width. A guest signal does not alter the native result.
+
+In a separate direct replay, extract the preferred readers from both
+versions and exercise every choosing CPU from 1 to 128 simulated IDs.
+Check equal keys, earlier jiffy, early stop and last retry. A mutation
+rotates IDs inside complete blocks and must fail the order check even
+when it would visit the same set of IDs. The real guest service suite still covers
+1–8 allowed CPUs.

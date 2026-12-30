@@ -10,6 +10,7 @@ typedef int32_t s32;
 typedef uint64_t u64;
 #undef __always_inline
 #define __always_inline inline
+#define __noinline
 #define bpf_for(i, lo, hi) for ((i) = (lo); (i) < (hi); (i)++)
 #define SCX_DSQ_INVALID UINT64_MAX
 #define VTIME_UNSURE 1ULL

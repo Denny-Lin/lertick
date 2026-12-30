@@ -5,8 +5,10 @@ from pathlib import Path
 
 p = Path(sys.argv[1]).read_text()
 markers = ('struct scan {', 'static __always_inline void weigh_head(',
-           'static __always_inline bool fold_head(',
-           'static __always_inline void weigh_all(')
+           'static __always_inline bool fold_head(')
+if 'struct preferred_heads {' in p:
+    markers += ('struct preferred_heads {', '__noinline int preferred_block(')
+markers += ('static __always_inline void weigh_all(',)
 for marker in markers:
     if p.count(marker) != 1:
         raise ValueError(marker)
