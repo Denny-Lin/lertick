@@ -183,3 +183,16 @@ F/trial pair order. Require the original native gate at each width
 above the largest F/F and non-increased CPU and both tails). Changing
 host placement and measured duration could affect the signal, so keep
 these results separate from the short native and guest comparisons.
+
+## Cross-check combined lookups with native message passing
+
+Before reading the longer PG comparisons, test the same mapreuse build
+under hackbench without a probe. Use its reported wall time for 64
+groups and 1,000 messages per sender and keep the same two affinity
+widths, four native allocations, EEVDF bookends and F/F controls.
+Require all four host medians to improve at the same width, at least
+12/16 faster pairs, an effect beyond the largest F/F, and no increase
+in pooled busy CPU per invocation. Keep the results separate from the
+kernel-only hackbench test and from PG. Archive launch arguments,
+combined output and exit codes for both warm-up and measured runs.
+The worker and order checks for the same source remain separate.

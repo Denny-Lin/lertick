@@ -14,6 +14,9 @@ on:
       pg-seconds:
         type: number
         default: 6
+      hackbench:
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -25,7 +28,7 @@ jobs:
         arm: ${{ fromJSON(inputs.trials) }}
         repeat: ${{ fromJSON(inputs.repetitions) }}
     runs-on: ${{ matrix.image }}
-    timeout-minutes: ${{ inputs.pg-seconds == 30 && 27 || 17 }}
+    timeout-minutes: ${{ (inputs.pg-seconds == 30 || inputs.hackbench) && 27 || 17 }}
     env:
       BPF_CLANG: clang-20
       CARGO_INCREMENTAL: 0
@@ -62,11 +65,18 @@ jobs:
         env:
           TRIAL: ${{ matrix.arm }}
       - name: Paired PostgreSQL on this runner
+        if: inputs.hackbench == false
         run: sudo -n env PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=bench python3 -u repeat/native.py "$TRIAL" "$REPEAT" "$PG_SECONDS"
         env:
           TRIAL: ${{ matrix.arm }}
           REPEAT: ${{ matrix.repeat }}
           PG_SECONDS: ${{ inputs.pg-seconds }}
+      - name: Paired hackbench on this runner
+        if: inputs.hackbench
+        run: sudo -n env PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=bench python3 -u repeat/hackbench.py "$TRIAL" "$REPEAT"
+        env:
+          TRIAL: ${{ matrix.arm }}
+          REPEAT: ${{ matrix.repeat }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
