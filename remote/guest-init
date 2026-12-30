@@ -1,0 +1,92 @@
+#!/bin/busybox sh
+export PATH=/bin HOME=/root
+/bin/busybox --install -s /bin
+finish() {
+    echo "GUEST-EXIT $1"
+    sleep 1
+    poweroff -f
+}
+trap 'finish $?' EXIT
+set -eu
+set -x
+mount -t devtmpfs devtmpfs /dev
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t tmpfs tmpfs /run
+mount -t tmpfs tmpfs /tmp
+mkdir -p /dev/shm
+mount -t tmpfs tmpfs /dev/shm
+chmod 1777 /dev/shm /tmp
+mount -t bpf bpf /sys/fs/bpf
+mount -t cgroup2 cgroup2 /sys/fs/cgroup
+mount -t tracefs tracefs /sys/kernel/tracing
+ln -s /run /var/run
+ln -s /proc/self/fd /dev/fd
+cd /tmp
+s=/sys/kernel/sched_ext
+uname -mr
+test "$(cat /sys/devices/system/cpu/online)" = 0-7
+test -r /sys/kernel/btf/vmlinux
+grep '^flags' /proc/cpuinfo | head -1 | grep -q 'hypervisor'
+set +x
+export PATH=/usr/lib/postgresql/18/bin:/usr/bin:/bin LC_ALL=C HOME=/tmp/pg USER=lab
+mkdir pg
+chown 1000:1000 pg
+cd pg
+aspg() {
+    taskset 0xf /usr/bin/setpriv --reuid=1000 --regid=1000 --clear-groups "$@"
+}
+aspg initdb --no-sync --no-locale -A trust -D data
+aspg pg_ctl -D data -l serverlog -o '-k /tmp/pg -c listen_addresses= -c jit=off' -w start || { cat serverlog; exit 2; }
+grep -E 'Cpus_allowed_list:[[:space:]]+0-3$' /proc/"$(head -1 data/postmaster.pid)"/status
+pg() {
+    aspg pgbench -h /tmp/pg "$@" postgres
+}
+pg -i -s 10 -q
+pg -S -s 10 -c 16 -j 4 -T 4
+i=0
+for arm in F T T F; do
+    i=$((i+1))
+    grep -qx disabled "$s/state"
+    seq0=$(cat "$s/enable_seq")
+    /arms/base/scx_lertick >loader 2>&1 &
+    pid=$!
+    for try in $(seq 1 100); do
+        if grep -qx enabled "$s/state"; then break; fi
+        kill -0 "$pid" || { cat loader; exit 1; }
+        sleep 0.1
+    done
+    grep -qx enabled "$s/state"
+    test "$(cat "$s/enable_seq")" -eq "$((seq0+1))"
+    pg -n -S -s 10 -c 16 -j 4 -T 2 > warm
+    echo "MOVE-WINDOW $i $arm"
+    if test "$arm" = T; then
+        /usr/bin/bpftrace -B line -q -f json /remote-move.bt > "trace-$i" 2> "err-$i" &
+        tracer=$!
+        for try in $(seq 1 150); do
+            if grep -q REMOTE-READY "trace-$i"; then break; fi
+            kill -0 "$tracer" || { cat "err-$i"; exit 1; }
+            sleep 0.1
+        done
+        grep -q REMOTE-READY "trace-$i" || { cat "err-$i"; exit 1; }
+    fi
+    head -1 /proc/stat > stat0
+    pg -n -S -s 10 -c 16 -j 4 -T 6 > summary
+    head -1 /proc/stat > stat1
+    if test "$arm" = T; then
+        kill -INT "$tracer"
+        wait "$tracer" || { cat "err-$i"; exit 1; }
+        cat "trace-$i" "err-$i"
+    fi
+    cat stat0 stat1 summary
+    grep -q 'number of failed transactions: 0 (' summary
+    grep -qx enabled "$s/state"
+    test "$(cat "$s/enable_seq")" -eq "$((seq0+1))"
+    kill -INT "$pid"
+    wait "$pid" || { cat loader; exit 1; }
+    grep -q 'EXIT: unregistered from user space' loader
+    grep -qx disabled "$s/state"
+    echo "MOVE-DONE $i $arm"
+done
+aspg pg_ctl -D data -m fast -w stop
+echo SHARE-FINISHED
