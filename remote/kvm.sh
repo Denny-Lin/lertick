@@ -42,7 +42,7 @@ sudo -n timeout 750 qemu-system-x86_64 -nodefaults -no-reboot -display none \
     -serial stdio -monitor none -nic none -accel kvm -cpu host -smp 8 -m 4096 \
     -kernel linux/boot/vmlinuz* -initrd boot.cpio.gz \
     -append 'console=ttyS0,115200 quiet panic=1' \
-    | tr -d '\r' | tee result/serial.log | awk '/^MOVE-WINDOW |^tps = |^MOVE-DONE |^SHARE-|^GUEST-|[Ii]nvalid|too large|error|Error|failed|panic|not found|denied/ {print;fflush()}'
+    | tr -d '\r' | tee result/serial.log | awk '/^MOVE-WINDOW |^tps = |^MOVE-DONE |^SHARE-|^GUEST-|[Ii]nvalid|too large|error|Error|ERROR|WARNING|failed|panic|not found|denied/ {print;fflush()}'
 grep -qx SHARE-FINISHED result/serial.log
 grep -qx 'GUEST-EXIT 0' result/serial.log
 test "$(grep -c '^MOVE-DONE ' result/serial.log)" = 4

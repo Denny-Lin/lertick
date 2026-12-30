@@ -31,8 +31,9 @@ rawtracepoint:contention_begin
 {
 	@spin_events = count();
 	if (@start[cpu]) {
-		if (@lock_start[cpu])
+		if (@lock_start[cpu]) {
 			@ambiguous[cpu] = 1;
+		}
 		@addr[cpu] = (uint64)arg0;
 		@lock_start[cpu] = nsecs;
 	}
@@ -56,8 +57,8 @@ rawtracepoint:contention_end
 		@unknown[cpu] += $dt;
 		@nunknown[cpu]++;
 	}
-	delete(@lock_start[cpu]);
-	delete(@addr[cpu]);
+	delete(@lock_start, cpu);
+	delete(@addr, cpu);
 }
 
 fexit:scx_bpf_dsq_move
@@ -82,22 +83,22 @@ fexit:scx_bpf_dsq_move
 		@unknown_calls[$ok] = sum(@nunknown[cpu]);
 		@changed_at_entry[$ok] = sum(@left[cpu]);
 	}
-	delete(@start[cpu]);
-	delete(@away_addr[cpu]);
-	delete(@home_addr[cpu]);
-	delete(@dsq_addr[cpu]);
-	delete(@left[cpu]);
-	delete(@ambiguous[cpu]);
-	delete(@lock_start[cpu]);
-	delete(@addr[cpu]);
-	delete(@home[cpu]);
-	delete(@away[cpu]);
-	delete(@dsq[cpu]);
-	delete(@unknown[cpu]);
-	delete(@nhome[cpu]);
-	delete(@naway[cpu]);
-	delete(@ndsq[cpu]);
-	delete(@nunknown[cpu]);
+	delete(@start, cpu);
+	delete(@away_addr, cpu);
+	delete(@home_addr, cpu);
+	delete(@dsq_addr, cpu);
+	delete(@left, cpu);
+	delete(@ambiguous, cpu);
+	delete(@lock_start, cpu);
+	delete(@addr, cpu);
+	delete(@home, cpu);
+	delete(@away, cpu);
+	delete(@dsq, cpu);
+	delete(@unknown, cpu);
+	delete(@nhome, cpu);
+	delete(@naway, cpu);
+	delete(@ndsq, cpu);
+	delete(@nunknown, cpu);
 }
 
 END

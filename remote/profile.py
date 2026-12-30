@@ -8,15 +8,14 @@ import signal
 import subprocess
 import time
 
-from run import check, clocked, get, loaded, postgres, run, save
+from run import check, clocked, get, loaded, postgres, save
 
 
 def spec():
     release = os.uname().release
     check(release.startswith('7.0.'), 'tracer reviewed against Linux 7.0', release)
-    required = {'rawtracepoint:contention_begin', 'rawtracepoint:contention_end'}
-    names = set(run(['bpftrace', '-l', 'rawtracepoint:contention_*']).splitlines())
-    check(required <= names, 'contention tracepoints unavailable', sorted(names))
+    # The BTF probe listing is not a reliable availability check for raw
+    # tracepoints. Require the real attachment and a nonzero sample instead.
     Path('result/move.bt').write_text(Path('remote/move.bt').read_text())
     Path('result/slowpath.txt').write_text('rawtracepoint:contention_begin/end\n')
 
