@@ -1,0 +1,16 @@
+name: Shorten the dispatch scan result path
+on:
+  push:
+    branches: ['bench/lertick-fcost-1230']
+    paths: ['.github/workflows/rqwait-scan.yml']
+permissions:
+  contents: read
+jobs:
+  native:
+    uses: ./.github/workflows/repeat.yml
+    with:
+      trials: '["foundarg", "stackkey"]'
+  guest:
+    uses: ./.github/workflows/repeat-guest.yml
+    with:
+      trials: '["foundarg", "stackkey"]'

@@ -17,6 +17,21 @@ for tag in base "$arm"; do
   sed -n '/^static __always_inline bool head_key(/,/^}/p; /^__noinline u64 earliest_allowed(/,/^}/p' "$src" > head.h
   cc -std=gnu11 -O2 -DOWNER=0 -I. -I"replay-$tag/clean" replay/heads.c -o heads
   ./heads
+  if [ "$arm" = foundarg ] || [ "$arm" = stackkey ]; then
+    expected=2
+    case "$tag" in foundarg) expected=1 ;; stackkey) expected=0 ;; esac
+    cc -std=gnu11 -O2 -DLOOKUPS=$expected -I"replay-$tag/clean" \
+        replay/scan-result.c -o scan-result
+    ./scan-result
+    if [ "$tag" = base ]; then
+      cc -std=gnu11 -O2 -DLOOKUPS=1 -I"replay-base/clean" \
+          replay/scan-result.c -o scan-result-fault
+      rc=0
+      ./scan-result-fault 2>result/scan-result-fault.err || rc=$?
+      test "$rc" = 45
+      grep -Fx 'found lookup count: 2, expected 1' result/scan-result-fault.err
+    fi
+  fi
   if [ "$arm" = departed ]; then
     sed -n '/^__noinline bool move_found(/,/^}/p' "$src" > move.h
     trial=0

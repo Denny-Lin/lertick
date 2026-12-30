@@ -91,6 +91,7 @@ static u32 host_rb;		/* read_barrier() calls */
 static u32 host_kicks;
 static u64 host_alone;		/* F's list_alone, the one slot */
 static struct found_key host_found;
+static u32 host_found_lookups;
 static u32 select_mode = LERTICK_SELECT_LEARN;
 static u64 slice_ns = Q;
 static u32 found_vtime;
@@ -437,8 +438,10 @@ static void *host_lookup(const void *map, u32 key)
 		return key <= LIST_SLOTS ? &host_slots[key] : NULL;
 	if (map == &list_alone)
 		return key == 0 ? &host_alone : NULL;
-	if (map == &found_vtime)
+	if (map == &found_vtime) {
+		host_found_lookups++;
 		return key == 0 ? &host_found : NULL;
+	}
 
 	CHECK(!"a map with no stand-in");
 	return NULL;
@@ -480,7 +483,7 @@ static void reset(u32 n)
 	memset(tasks, 0, sizeof(tasks));
 	memset(host_stats, 0, sizeof(host_stats));
 	select_mode = LERTICK_SELECT_LEARN;
-	host_alone = host_errors = host_kicks = 0;
+	host_alone = host_errors = host_kicks = host_found_lookups = 0;
 	host_gets = host_puts = 0;
 	host_current	= NULL;
 	host_this	= 0;

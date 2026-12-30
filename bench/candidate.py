@@ -56,6 +56,46 @@ def scan(src):
     return replace(src, 'bpf_for(i, 0, LIST_WORDS) {',
                    'for (i = 0; i < LIST_WORDS; i++) {')
 
+def foundarg(src):
+    src = replace(src, '__noinline u64 earliest_queue(s32 cpu, u32 plist, u64 pk, bool last)',
+                  '__noinline u64 earliest_queue(s32 cpu, u32 plist, u64 pk, bool last,\n'
+                  '\t\t\t      struct found_key *found)')
+    src = replace(src, '\tstruct found_key *found;\n\tu32 zero = 0;\n\n\tweigh(',
+                  '\tweigh(')
+    src = replace(src, '''	if (sc.dsq != SCX_DSQ_INVALID) {
+		found = bpf_map_lookup_elem(&found_vtime, &zero);
+		if (found) {
+			found->raw = sc.raw;
+			found->cmp = sc.cmp;
+		}
+	}''', '''	if (found && sc.dsq != SCX_DSQ_INVALID) {
+		found->raw = sc.raw;
+		found->cmp = sc.cmp;
+	}''')
+    return replace(src, 'i == DISPATCH_TRIES - 1);',
+                   'i == DISPATCH_TRIES - 1, found);')
+
+
+def stackkey(src):
+    src = foundarg(src)
+    src = replace(src, '''struct {
+	__uint(type, BPF_MAP_TYPE_PERCPU_ARRAY);
+	__uint(max_entries, 1);
+	__type(key, u32);
+	__type(value, struct found_key);
+} found_vtime SEC(".maps");
+
+''', '')
+    return replace(src, '''	struct found_key *found;
+	u32 i, from = 0, zero = 0;
+
+	found = bpf_map_lookup_elem(&found_vtime, &zero);
+''', '''	struct found_key key = {};
+	struct found_key *found = &key;
+	u32 i, from = 0;
+''')
+
+
 def prefwalk(src):
     # The current CPU was already read before this loop.
     src = replace(src, 'bpf_for(i, 0, cpus) {\n\t\tif (i != (u32)cpu &&\n'
@@ -246,6 +286,7 @@ out:
 }''')
 
 variants = {
+    'foundarg': foundarg, 'stackkey': stackkey,
     'snapshot': snapshot, 'prefwalk': prefwalk, 'wordloop': wordloop,
     'splitwalk': splitwalk, 'departed': departed, 'move': local_move, 'scan': scan,
     'progress': progress, 'owner': owner,
