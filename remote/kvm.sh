@@ -23,12 +23,7 @@ cp --parents -L /usr/bin/bpftrace rootfs/
 ldd /usr/bin/bpftrace | awk '{for (i=1;i<=NF;i++) if ($i ~ /^\//) print $i}' | while read -r lib; do
     cp --parents -L "$lib" rootfs/
 done
-# Keep rq directly measured. This guest profile makes no DSQ slowpath claim.
-sed -E '/\/\* SLOW_START \*\//,/\/\* SLOW_END \*\//d
-        /delete\(@(dsq_start|dsq|ndsq)\[cpu\]\);/d
-        /clear\(@(dsq_start|dsq|ndsq)\);/d
-        s/@(dsq_start|dsq|ndsq)\[cpu\]/0/g' remote/move.bt > rootfs/remote-move.bt
-chmod 755 rootfs/init
+cp remote/move.bt rootfs/remote-move.bt
 pkg=$(apt-cache depends linux-image-generic | awk '/Depends: linux-image-7.*-generic$/ && !v++ {print $2}')
 [[ "$pkg" == linux-image-7.*-generic ]]
 apt-get download "$pkg"

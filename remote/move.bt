@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0 */
-/* Linux 7.0. Scope every lock timestamp to one sampled remote move. */
+/* Linux 7.0. Use the same contention boundaries on both architectures. */
 BEGIN
 {
 	printf("REMOTE-READY\n");
@@ -8,63 +8,65 @@ BEGIN
 fentry:scx_bpf_dsq_move
 {
 	$p = args.p;
-	if ($p->thread_info.cpu != cpu) {
+	$src = $p->thread_info.cpu;
+	if ($src != cpu) {
 		@remote_calls = count();
 		if (rand % 32 == 0) {
 			$it = (struct bpf_iter_scx_dsq_kern *)args.it__iter;
-			@start[cpu] = nsecs;
-			@lock[cpu] = (uint64)&$it->dsq->lock;
-			@left[cpu] = (uint64)$p->scx.dsq != (uint64)$it->dsq;
+			$from = (struct rq *)percpu_kaddr("runqueues", $src);
+			$home = (struct rq *)percpu_kaddr("runqueues", cpu);
+			if ($from && $home) {
+				@away_addr[cpu] = (uint64)&$from->__lock.raw_lock;
+				@home_addr[cpu] = (uint64)&$home->__lock.raw_lock;
+				@dsq_addr[cpu] = (uint64)&$it->dsq->lock.raw_lock;
+				@left[cpu] = (uint64)((uint64)$p->scx.dsq != (uint64)$it->dsq);
+				@start[cpu] = nsecs;
+			}
 		}
 	}
 }
 
-fentry:raw_spin_rq_lock_nested
-/@start[cpu]/
+rawtracepoint:contention_begin
+/arg1 & 1/
 {
-	$rq = args.rq;
-	@rq_start[cpu] = nsecs;
-	@rq_home[cpu] = $rq->cpu == cpu;
+	@spin_events = count();
+	if (@start[cpu]) {
+		if (@lock_start[cpu])
+			@ambiguous[cpu] = 1;
+		@addr[cpu] = (uint64)arg0;
+		@lock_start[cpu] = nsecs;
+	}
 }
 
-fexit:raw_spin_rq_lock_nested
-/@rq_start[cpu]/
+rawtracepoint:contention_end
+/@lock_start[cpu] && (uint64)arg0 == @addr[cpu]/
 {
-	$dt = nsecs - @rq_start[cpu];
-	if (@rq_home[cpu]) {
+	$dt = nsecs - @lock_start[cpu];
+	$a = @addr[cpu];
+	if ($a == @dsq_addr[cpu]) {
+		@dsq[cpu] += $dt;
+		@ndsq[cpu]++;
+	} else if ($a == @away_addr[cpu] && $a != @home_addr[cpu]) {
+		@away[cpu] += $dt;
+		@naway[cpu]++;
+	} else if ($a == @home_addr[cpu] && $a != @away_addr[cpu]) {
 		@home[cpu] += $dt;
 		@nhome[cpu]++;
 	} else {
-		@away[cpu] += $dt;
-		@naway[cpu]++;
+		@unknown[cpu] += $dt;
+		@nunknown[cpu]++;
 	}
-	delete(@rq_start[cpu]);
-	delete(@rq_home[cpu]);
+	delete(@lock_start[cpu]);
+	delete(@addr[cpu]);
 }
-
-/* SLOW_START */
-__LOCK_ENTRY__
-/@start[cpu] && (uint64)args.lock == @lock[cpu]/
-{
-	@dsq_start[cpu] = nsecs;
-}
-
-__LOCK_EXIT__
-/@dsq_start[cpu]/
-{
-	@dsq[cpu] += nsecs - @dsq_start[cpu];
-	@ndsq[cpu]++;
-	delete(@dsq_start[cpu]);
-}
-/* SLOW_END */
 
 fexit:scx_bpf_dsq_move
 /@start[cpu]/
 {
 	$ok = (uint64)retval & 1;
 	$total = nsecs - @start[cpu];
-	$parts = @home[cpu] + @away[cpu] + @dsq[cpu];
-	if (@rq_start[cpu] || @dsq_start[cpu] || $parts > $total) {
+	$parts = @home[cpu] + @away[cpu] + @dsq[cpu] + @unknown[cpu];
+	if (@ambiguous[cpu] || @lock_start[cpu] || $parts > $total) {
 		@invalid = count();
 	} else {
 		@calls[$ok] = count();
@@ -72,35 +74,48 @@ fexit:scx_bpf_dsq_move
 		@source_rq[$ok] = sum(@away[cpu]);
 		@return_rq[$ok] = sum(@home[cpu]);
 		@dsq_slow[$ok] = sum(@dsq[cpu]);
+		@unknown_lock[$ok] = sum(@unknown[cpu]);
 		@other[$ok] = sum($total - $parts);
 		@source_calls[$ok] = sum(@naway[cpu]);
-		@changed_at_entry[$ok] = sum(@left[cpu]);
 		@return_calls[$ok] = sum(@nhome[cpu]);
 		@dsq_calls[$ok] = sum(@ndsq[cpu]);
+		@unknown_calls[$ok] = sum(@nunknown[cpu]);
+		@changed_at_entry[$ok] = sum(@left[cpu]);
 	}
 	delete(@start[cpu]);
-	delete(@lock[cpu]);
+	delete(@away_addr[cpu]);
+	delete(@home_addr[cpu]);
+	delete(@dsq_addr[cpu]);
 	delete(@left[cpu]);
+	delete(@ambiguous[cpu]);
+	delete(@lock_start[cpu]);
+	delete(@addr[cpu]);
 	delete(@home[cpu]);
 	delete(@away[cpu]);
 	delete(@dsq[cpu]);
+	delete(@unknown[cpu]);
 	delete(@nhome[cpu]);
 	delete(@naway[cpu]);
 	delete(@ndsq[cpu]);
+	delete(@nunknown[cpu]);
 }
 
 END
 {
 	clear(@start);
-	clear(@lock);
+	clear(@away_addr);
+	clear(@home_addr);
+	clear(@dsq_addr);
 	clear(@left);
-	clear(@rq_start);
-	clear(@rq_home);
-	clear(@dsq_start);
+	clear(@ambiguous);
+	clear(@lock_start);
+	clear(@addr);
 	clear(@home);
 	clear(@away);
 	clear(@dsq);
+	clear(@unknown);
 	clear(@nhome);
 	clear(@naway);
 	clear(@ndsq);
+	clear(@nunknown);
 }

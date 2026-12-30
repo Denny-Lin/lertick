@@ -2,10 +2,10 @@
 
 Measure remote scx_bpf_dsq_move calls in the original F build. A remote task
 is classified by its CPU at entry. For sampled calls, account for time spent
-in raw_spin_rq_lock_nested on a remote rq and on the dispatch CPU's rq,
-and in a queued spinlock slow path on the source DSQ lock if exposed by
-the running kernel. Count both successes and failures. The residual
-contains unmeasured work and probe overhead. The profile uses elapsed time.
+waiting for a contended spinlock on the remote rq, the dispatch CPU's rq
+or the source DSQ. Match lock addresses via kernel BTF and record unknown
+lock addresses separately. Count both successes and failures. The residual
+contains uncontended lock operations, other work and probe overhead. The profile uses elapsed time.
 A guest or runner descheduled by its host can appear slower.
 
 Run two contrasting CPU masks on each of x86-64 and AArch64, with two traced

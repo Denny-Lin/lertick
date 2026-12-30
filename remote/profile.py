@@ -14,37 +14,11 @@ from run import check, clocked, get, loaded, postgres, run, save
 def spec():
     release = os.uname().release
     check(release.startswith('7.0.'), 'tracer reviewed against Linux 7.0', release)
-    names = {
-        'queued_spin_lock_slowpath', 'native_queued_spin_lock_slowpath',
-        '__pv_queued_spin_lock_slowpath',
-    }
-    calls = {}
-    seen = set()
-    for line in Path('/proc/kallsyms').read_text().splitlines():
-        address, _, name, *_ = line.split()
-        seen.add(name)
-        if name in names:
-            calls.setdefault(address, name)
-    check({'scx_bpf_dsq_move', 'raw_spin_rq_lock_nested'} <= seen,
-          'required kernel symbols missing')
-    check('0'*16 not in calls, 'hidden lock addresses')
-    traceable = set(run(['bpftrace', '-l', 'fentry:*queued_spin_lock_slowpath']).splitlines())
-    calls = {addr: name for addr, name in calls.items() if 'fentry:'+name in traceable}
-    source = Path('remote/move.bt').read_text()
-    if calls:
-        source = source.replace('__LOCK_ENTRY__', ','.join('fentry:'+n for n in calls.values()))
-        source = source.replace('__LOCK_EXIT__', ','.join('fexit:'+n for n in calls.values()))
-    else:
-        start = source.index('/* SLOW_START */')
-        end = source.index('/* SLOW_END */') + len('/* SLOW_END */')
-        source = source[:start]+source[end:]
-        for name in ('dsq_start', 'dsq', 'ndsq'):
-            source = re.sub(r'^\s*(?:clear\(@'+name+r'\)|delete\(@'+name+r'\[cpu\]\));\n',
-                            '', source, flags=re.M)
-            source = source.replace('@'+name+'[cpu]', '0')
-    Path('result/move.bt').write_text(source)
-    Path('result/slowpath.txt').write_text(' '.join(calls.values())+'\n')
-    print('SLOWPATH', *calls.values(), flush=True)
+    required = {'rawtracepoint:contention_begin', 'rawtracepoint:contention_end'}
+    names = set(run(['bpftrace', '-l', 'rawtracepoint:contention_*']).splitlines())
+    check(required <= names, 'contention tracepoints unavailable', sorted(names))
+    Path('result/move.bt').write_text(Path('remote/move.bt').read_text())
+    Path('result/slowpath.txt').write_text('rawtracepoint:contention_begin/end\n')
 
 
 @contextlib.contextmanager
