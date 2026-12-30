@@ -29,6 +29,12 @@ test "$(cat /sys/devices/system/cpu/online)" = 0-7
 test -r /sys/kernel/btf/vmlinux
 grep '^flags' /proc/cpuinfo | head -1 | grep -q 'hypervisor'
 set +x
+seconds=$(cat /pg-seconds)
+case "$seconds" in
+    6|30) ;;
+    *) exit 2 ;;
+esac
+echo "PG-SECONDS $seconds"
 export PATH=/usr/lib/postgresql/18/bin:/usr/bin:/bin LC_ALL=C HOME=/tmp/pg USER=lab
 mkdir pg
 chown 1000:1000 pg
@@ -80,7 +86,7 @@ for tag in $order; do
     pg -n -S -s 10 -c 16 -j 4 -T 2 > warm
     if test "$tag" != E; then snap > start; fi
     head -1 /proc/stat > stat0
-    pg -n -S -s 10 -c 16 -j 4 -T 6 -l --sampling-rate=0.10 --log-prefix="lat-$i" > summary
+    pg -n -S -s 10 -c 16 -j 4 -T "$seconds" -l --sampling-rate=0.10 --log-prefix="lat-$i" > summary
     head -1 /proc/stat > stat1
     if test "$tag" != E; then
         snap > end

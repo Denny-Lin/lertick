@@ -8,6 +8,9 @@ on:
       artifact-suffix:
         type: string
         default: ''
+      pg-seconds:
+        type: number
+        default: 6
 permissions:
   contents: read
 jobs:
@@ -17,7 +20,7 @@ jobs:
       matrix:
         arm: ${{ fromJSON(inputs.trials) }}
     runs-on: ubuntu-26.04
-    timeout-minutes: 24
+    timeout-minutes: ${{ inputs.pg-seconds == 30 && 36 || 24 }}
     env:
       BPF_CLANG: clang-20
       CARGO_INCREMENTAL: 0
@@ -56,6 +59,7 @@ jobs:
         run: bash pin8/kvm.sh base "$TRIAL" E
         env:
           TRIAL: ${{ matrix.arm }}
+          PIN8_SECONDS: ${{ inputs.pg-seconds }}
       - name: One to eight CPU worker masks in a fresh guest
         run: |
           set -euo pipefail

@@ -160,3 +160,17 @@ capped at 16 µs per sampled move. Apply the same formula to all arms and
 both return values. Keep every sample in the primary estimate. The cap
 checks sensitivity to infrequent long waits and does not identify their
 cause. The same throughput and service gates still apply.
+
+## Sustained PostgreSQL measurement for mapreuse
+
+All three short-window medians were positive, with 28/36 faster pairs
+and a pooled +0.96% median. A same-F pair differed by 11.27%, and even
+excluding that pair the largest F/F difference was 2.36%. Run a separate
+confirmation with the same binary, 4-of-8 mask, warm-up, transaction
+sampling and paired order on two fresh runner allocations. Change only
+the measured window from six to thirty seconds. Require both medians to
+be positive, at least 18/24 faster pairs and a pooled gain above the
+largest absolute F/F difference of these two runs. Busy CPU/transaction
+and both tails must not increase, and workers must receive service without
+a repeated deterioration in share or progress gap. Report the short and
+sustained estimates separately.

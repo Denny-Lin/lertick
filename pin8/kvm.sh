@@ -1,6 +1,12 @@
 #!/bin/bash
 set -euo pipefail
 test -c /dev/kvm
+seconds=${PIN8_SECONDS:-6}
+case "$seconds" in
+    6) timeout_seconds=750 ;;
+    30) timeout_seconds=1450 ;;
+    *) exit 2 ;;
+esac
 # Use a packaged guest kernel without installing or replacing the host kernel.
 mkdir -p rootfs/{etc,usr,bin,sys,dev,proc,root,tmp,var,run,arms} result
 cp /usr/bin/busybox rootfs/bin/
@@ -8,6 +14,7 @@ cp guest/init rootfs/init
 chmod 755 rootfs/init
 cc -static -O2 -Wall -Wextra -pthread guest/share.c -o rootfs/bin/share
 echo "$*" > rootfs/cases
+printf '%s\n' "$seconds" > rootfs/pg-seconds
 for tag in "$@"; do
     [[ $tag != E ]] || continue
     exe=bin/$tag/scx_lertick
@@ -35,11 +42,29 @@ cp linux/boot/config-* rootfs/boot/
 ( cd rootfs; find . -print0 | cpio --null -o -H newc | gzip -1 > ../boot.cpio.gz )
 sha256sum linux/boot/vmlinuz* boot.cpio.gz | tee result/kernel
 # Use only the guest's initramfs. No disks, network or host directories.
-sudo -n timeout 750 qemu-system-x86_64 -nodefaults -no-reboot -display none \
+sudo -n timeout "$timeout_seconds" qemu-system-x86_64 -nodefaults -no-reboot -display none \
     -serial stdio -monitor none -nic none -accel kvm -cpu host -smp 8 -m 4096 \
     -kernel linux/boot/vmlinuz* -initrd boot.cpio.gz \
     -append 'console=ttyS0,115200 quiet panic=1' \
     | tr -d '\r' | tee result/serial.log | awk '/^MEASURE |^LATENCY |^tps = |^DONE |^SHARE-|^GUEST-|[Ii]nvalid|too large|error|Error|failed|panic|not found|denied/ {print;fflush()}'
+awk -v seconds="$seconds" '
+    /^PG-SECONDS / {
+        profiles++
+        if ($0 != "PG-SECONDS " seconds) bad = 1
+    }
+    /^MEASURE / {
+        if (rows && durations != 1) bad = 1
+        rows++
+        durations = 0
+    }
+    /^duration: / {
+        if (rows) {
+            durations++
+            if ($0 != "duration: " seconds " s") bad = 1
+        } else if ($0 != "duration: 4 s") bad = 1
+    }
+    END { exit !(profiles == 1 && rows > 0 && durations == 1 && !bad) }
+' result/serial.log
 grep -qx SHARE-FINISHED result/serial.log
 grep -qx 'GUEST-EXIT 0' result/serial.log
 for tag in "$@"; do grep -qx "DONE $tag" result/serial.log; done
