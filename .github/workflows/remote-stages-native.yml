@@ -1,0 +1,67 @@
+name: Cross-check move stages without a guest boot
+on:
+  push:
+    branches: ['bench/lertick-fcost-1230']
+    paths: ['.github/workflows/remote-stages-native.yml', 'remote/stage-native.py']
+permissions:
+  contents: read
+jobs:
+  profile:
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [ubuntu-26.04]
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 10
+    env:
+      BPF_CLANG: clang-20
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: Denny-Lin/scx
+          ref: 0bf0da8aae16474053fe8e782303be1a683be26a
+          path: scx
+          persist-credentials: false
+      - name: Source and tooling
+        timeout-minutes: 4
+        run: |
+          set -euo pipefail
+          test "$(git -C scx rev-parse HEAD)" = 0bf0da8aae16474053fe8e782303be1a683be26a
+          destination=scx/scheds/experimental/scx_lertick
+          diff -ru src "$destination/src"
+          for f in Cargo.toml build.rs LICENSE; do cmp "$f" "$destination/$f"; done
+          cp -R src "$destination/"
+          cp Cargo.toml build.rs LICENSE "$destination/"
+          mkdir result
+          uname -mr | tee result/kernel
+          grep -x disabled /sys/kernel/sched_ext/state
+          cat /sys/devices/system/cpu/{possible,online}
+          sudo apt-get -o Acquire::Retries=3 update -qq
+          sudo apt-get install -y --no-install-recommends clang-20 llvm-20 libclang-20-dev libelf-dev libbpf-dev libzstd-dev libcap-ng-dev pkg-config protobuf-compiler postgresql postgresql-client
+      - name: Build F and one sampled diagnostic copy
+        run: |
+          set -euo pipefail
+          cp src/bpf/main.bpf.c base.c
+          python3 remote/phases.py
+          for arm in base phases; do
+            cp "$arm.c" scx/scheds/experimental/scx_lertick/src/bpf/main.bpf.c
+            (cd scx && cargo build --release --locked -p scx_lertick)
+            mkdir -p "bin/$arm"
+            cp scx/target/release/scx_lertick "bin/$arm/"
+            sha256sum "$arm.c" "bin/$arm/scx_lertick" >> result/hashes
+          done
+      - name: Time the move stages on CPUs 0–1 of four
+        run: |
+          set -euo pipefail
+          cc -Wall -Wextra -Werror -O2 bench/snap.c -lbpf -o snap
+          sudo -n env PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=bench python3 -u remote/stage-native.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: move-stages-native
+          path: result
+          retention-days: 30
