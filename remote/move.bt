@@ -16,9 +16,13 @@ fentry:scx_bpf_dsq_move
 			$from = (struct rq *)percpu_kaddr("runqueues", $src);
 			$home = (struct rq *)percpu_kaddr("runqueues", cpu);
 			if ($from && $home) {
-				@away_addr[cpu] = (uint64)&$from->__lock.raw_lock;
-				@home_addr[cpu] = (uint64)&$home->__lock.raw_lock;
-				@dsq_addr[cpu] = (uint64)&$it->dsq->lock.raw_lock;
+				$rqoff = offsetof(struct rq, __lock) +
+				    offsetof(struct raw_spinlock, raw_lock);
+				@away_addr[cpu] = (uint64)$from + $rqoff;
+				@home_addr[cpu] = (uint64)$home + $rqoff;
+				@dsq_addr[cpu] = (uint64)$it->dsq +
+						 offsetof(struct scx_dispatch_q, lock) +
+						 offsetof(struct raw_spinlock, raw_lock);
 				@left[cpu] = (uint64)((uint64)$p->scx.dsq != (uint64)$it->dsq);
 				@away[cpu] = (uint64)0;
 				@home[cpu] = (uint64)0;
@@ -79,17 +83,17 @@ fexit:scx_bpf_dsq_move
 		@invalid = count();
 	} else {
 		@calls[cpu, $ok]++;
-		@t[cpu, $ok] += (uint64)($total);
-		@source_rq[cpu, $ok] += (uint64)(@away[cpu]);
-		@return_rq[cpu, $ok] += (uint64)(@home[cpu]);
-		@dsq_slow[cpu, $ok] += (uint64)(@dsq[cpu]);
-		@unknown_lock[cpu, $ok] += (uint64)(@unknown[cpu]);
-		@other[cpu, $ok] += (uint64)($total - $parts);
-		@source_calls[cpu, $ok] += (uint64)(@naway[cpu]);
-		@return_calls[cpu, $ok] += (uint64)(@nhome[cpu]);
-		@dsq_calls[cpu, $ok] += (uint64)(@ndsq[cpu]);
-		@unknown_calls[cpu, $ok] += (uint64)(@nunknown[cpu]);
-		@changed_at_entry[cpu, $ok] += (uint64)(@left[cpu]);
+		@t[cpu, $ok] += (int64)($total);
+		@source_rq[cpu, $ok] += (int64)(@away[cpu]);
+		@return_rq[cpu, $ok] += (int64)(@home[cpu]);
+		@dsq_slow[cpu, $ok] += (int64)(@dsq[cpu]);
+		@unknown_lock[cpu, $ok] += (int64)(@unknown[cpu]);
+		@other[cpu, $ok] += (int64)($total - $parts);
+		@source_calls[cpu, $ok] += (int64)(@naway[cpu]);
+		@return_calls[cpu, $ok] += (int64)(@nhome[cpu]);
+		@dsq_calls[cpu, $ok] += (int64)(@ndsq[cpu]);
+		@unknown_calls[cpu, $ok] += (int64)(@nunknown[cpu]);
+		@changed_at_entry[cpu, $ok] += (int64)(@left[cpu]);
 	}
 	delete(@start, cpu);
 	delete(@away_addr, cpu);

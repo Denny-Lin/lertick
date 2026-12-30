@@ -56,7 +56,7 @@ jobs:
           rc=0
           sudo -n env PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=bench python3 -u remote/profile.py || rc=$?
           if [ "$rc" -ne 0 ]; then
-              for f in result/*.trace.err; do if test -f "$f"; then tail -80 "$f"; fi; done
+              for f in result/*.trace.err; do if test -f "$f"; then head -42 "$f"; tail -32 "$f"; fi; done
               exit "$rc"
           fi
       - uses: actions/upload-artifact@v4
