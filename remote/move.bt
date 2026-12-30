@@ -20,6 +20,14 @@ fentry:scx_bpf_dsq_move
 				@home_addr[cpu] = (uint64)&$home->__lock.raw_lock;
 				@dsq_addr[cpu] = (uint64)&$it->dsq->lock.raw_lock;
 				@left[cpu] = (uint64)((uint64)$p->scx.dsq != (uint64)$it->dsq);
+				@away[cpu] = (uint64)0;
+				@home[cpu] = (uint64)0;
+				@dsq[cpu] = (uint64)0;
+				@unknown[cpu] = (uint64)0;
+				@naway[cpu] = (uint64)0;
+				@nhome[cpu] = (uint64)0;
+				@ndsq[cpu] = (uint64)0;
+				@nunknown[cpu] = (uint64)0;
 				@start[cpu] = nsecs;
 			}
 		}
@@ -70,18 +78,18 @@ fexit:scx_bpf_dsq_move
 	if (@ambiguous[cpu] || @lock_start[cpu] || $parts > $total) {
 		@invalid = count();
 	} else {
-		@calls[$ok] = count();
-		@t[$ok] = sum($total);
-		@source_rq[$ok] = sum(@away[cpu]);
-		@return_rq[$ok] = sum(@home[cpu]);
-		@dsq_slow[$ok] = sum(@dsq[cpu]);
-		@unknown_lock[$ok] = sum(@unknown[cpu]);
-		@other[$ok] = sum($total - $parts);
-		@source_calls[$ok] = sum(@naway[cpu]);
-		@return_calls[$ok] = sum(@nhome[cpu]);
-		@dsq_calls[$ok] = sum(@ndsq[cpu]);
-		@unknown_calls[$ok] = sum(@nunknown[cpu]);
-		@changed_at_entry[$ok] = sum(@left[cpu]);
+		@calls[cpu, $ok]++;
+		@t[cpu, $ok] += (uint64)($total);
+		@source_rq[cpu, $ok] += (uint64)(@away[cpu]);
+		@return_rq[cpu, $ok] += (uint64)(@home[cpu]);
+		@dsq_slow[cpu, $ok] += (uint64)(@dsq[cpu]);
+		@unknown_lock[cpu, $ok] += (uint64)(@unknown[cpu]);
+		@other[cpu, $ok] += (uint64)($total - $parts);
+		@source_calls[cpu, $ok] += (uint64)(@naway[cpu]);
+		@return_calls[cpu, $ok] += (uint64)(@nhome[cpu]);
+		@dsq_calls[cpu, $ok] += (uint64)(@ndsq[cpu]);
+		@unknown_calls[cpu, $ok] += (uint64)(@nunknown[cpu]);
+		@changed_at_entry[cpu, $ok] += (uint64)(@left[cpu]);
 	}
 	delete(@start, cpu);
 	delete(@away_addr, cpu);

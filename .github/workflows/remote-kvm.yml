@@ -2,7 +2,7 @@ name: Check remote move costs in eight vCPUs
 on:
   push:
     branches: ['bench/lertick-fcost-1230']
-    paths: ['.github/workflows/remote-kvm.yml', 'remote/kvm.sh', 'remote/guest-init']
+    paths: ['.github/workflows/remote-kvm.yml', 'remote/kvm.sh', 'remote/guest-init', 'remote/move.bt']
 permissions:
   contents: read
 jobs:
