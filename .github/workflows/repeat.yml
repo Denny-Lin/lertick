@@ -5,6 +5,12 @@ on:
       trials:
         type: string
         required: true
+      images:
+        type: string
+        default: '["ubuntu-26.04", "ubuntu-26.04-arm"]'
+      repetitions:
+        type: string
+        default: '[1, 2]'
 permissions:
   contents: read
 jobs:
@@ -12,9 +18,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: [ubuntu-26.04, ubuntu-26.04-arm]
+        image: ${{ fromJSON(inputs.images) }}
         arm: ${{ fromJSON(inputs.trials) }}
-        repeat: [1, 2]
+        repeat: ${{ fromJSON(inputs.repetitions) }}
     runs-on: ${{ matrix.image }}
     timeout-minutes: 17
     env:
@@ -31,6 +37,7 @@ jobs:
           path: scx
           persist-credentials: false
       - name: Source and tooling
+        timeout-minutes: 4
         run: |
           set -euo pipefail
           test "$(git -C scx rev-parse HEAD)" = 0bf0da8aae16474053fe8e782303be1a683be26a
@@ -43,8 +50,8 @@ jobs:
           uname -mr | tee result/kernel
           grep -x disabled /sys/kernel/sched_ext/state
           cat /sys/devices/system/cpu/{possible,online}
-          sudo apt-get -o Acquire::Retries=3 update -qq
-          sudo apt-get install -y --no-install-recommends clang-20 llvm-20 libclang-20-dev libelf-dev libbpf-dev libzstd-dev libcap-ng-dev pkg-config protobuf-compiler postgresql postgresql-client rt-tests
+          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update -qq
+          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y --no-install-recommends clang-20 llvm-20 libclang-20-dev libelf-dev libbpf-dev libzstd-dev libcap-ng-dev pkg-config protobuf-compiler postgresql postgresql-client rt-tests
           cc -Wall -Wextra -Werror -O2 bench/snap.c -lbpf -o snap
           python3 -m py_compile bench/*.py
       - name: Build F and the isolated trial and run the replays

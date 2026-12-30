@@ -1,0 +1,14 @@
+name: Replace the stalled x86-64 package setup
+on:
+  push:
+    branches: ['bench/lertick-fcost-1230']
+    paths: ['.github/workflows/remote-retry.yml']
+permissions:
+  contents: read
+jobs:
+  native:
+    uses: ./.github/workflows/repeat.yml
+    with:
+      trials: '["departed"]'
+      images: '["ubuntu-26.04"]'
+      repetitions: '[2]'
