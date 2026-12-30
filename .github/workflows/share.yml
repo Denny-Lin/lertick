@@ -46,12 +46,20 @@ jobs:
           set -euo pipefail
           src=scx/scheds/experimental/scx_lertick/src/bpf/main.bpf.c
           echo "de552c3acc8bf143c64eebe98b71598ea794560786c3b19c4d5178fdd299f890  $src" | sha256sum -c -
-          mkdir -p bin/base
-          (cd scx && cargo build --release --locked -p scx_lertick)
-          cp scx/target/release/scx_lertick bin/base/
-          sha256sum "$src" bin/base/scx_lertick | tee result/hashes
-      - name: Same guest, 1-8 allowed CPUs, native and F
-        run: bash guest/kvm.sh base E
+          cp "$src" base.c
+          python3 bench/candidate.py move progress owner
+          for tag in base move progress owner; do
+            mkdir -p bin/"$tag"
+            cp "$tag.c" "$src"
+            (cd scx && cargo build --release --locked -p scx_lertick)
+            cp scx/target/release/scx_lertick bin/"$tag"/
+            sha256sum "$tag.c" bin/"$tag"/scx_lertick | tee -a result/hashes
+          done
+          test "$(sha256sum bin/*/* | cut -c1-64 | sort -u | wc -l)" = 4
+      - name: Independent one-change builds, same KVM guest
+        run: bash guest/kvm.sh base move progress owner E
+      - name: Check all workers and group shares
+        run: python3 guest/report.py result/serial.log | tee result/shares.tsv
       - uses: actions/upload-artifact@v4
         if: always()
         with:
