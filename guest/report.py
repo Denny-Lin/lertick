@@ -9,7 +9,11 @@ def require(cond, *msg):
 
 s=Path(sys.argv[1]).read_text()
 require('GUEST-EXIT 0' in s and 'SHARE-FINISHED' in s, 'incomplete')
-order=['base','move','progress','owner','E']
+order=['base','move','progress','owner','E'] if len(sys.argv)==2 else ['base','snapshot','E']
+require(len(sys.argv)==2 or sys.argv[2:]==['--snapshot'], 'bad plan')
+cols='idx tid nice_set nice_read cpus aff_err nice_err ready_err clk_err state ready_ns wake_ns first_ns last_ns longest_ns tail_ns chunks ck_n ck_at_ns ck_chunks cpu_ns overshoot_ns flags'
+require(re.findall('^DONE (.+)$',s,re.M)==order,'completion')
+require(s.count('GUEST-EXIT ')==1 and s.count('SHARE-FINISHED')==1,'end markers')
 weights={0:100,3:51,6:27}
 expected=[(a,n,m) for a in order for n in range(1,9) for m in ('equal','mixed')]
 print('arm\tallowed\tmode\tworkers\tmin_over_max_pct\tmax_gap_ms')
@@ -19,11 +23,15 @@ for group, block in zip(expected,re.split('^WINDOW ',s,flags=re.M)[1:],strict=Tr
     require(lines[0]==f'{arm} {n} {mode}',group,'order')
     hdr=dict(word.split('=') for word in lines[1].split())
     cpus=','.join(map(str,[*range(n-1),7]))
+    require(len(hdr)==len(lines[1].split()),group,'duplicate setup field')
     require((hdr['mode'],hdr['cpus'])==(mode,cpus),group,'mask')
     require(all(int(hdr[k])==v for k,v in
                 dict(k=n,workers=3*n,made=3*n,create_err=0,sleep_err=0,
                      main_cpus_kept=1,main0_err=0,main1_err=0).items()),group,'setup')
+    require(lines[2]==cols,group,'columns')
     names=lines[2].split()
+    require(len(lines)>=3+3*n and not any(re.match(r'^[0-9]+ ',v)
+                                         for v in lines[3+3*n:]), group,'workers')
     w=int(hdr['window_ns'])
     require(w==3600000000 and w==int(hdr['end_ns'])-int(hdr['start_ns']),group,'window')
     seen=set()
@@ -39,7 +47,10 @@ for group, block in zip(expected,re.split('^WINDOW ',s,flags=re.M)[1:],strict=Tr
                 aff_err=0,nice_err=0,ready_err=0,clk_err=0).items()),group,i,'invalid')
         require(int(r['ready_ns'])<=0<=int(r['wake_ns'])<=int(r['first_ns'])<=
                 int(r['last_ns'])<w and int(r['tail_ns'])==w-int(r['last_ns']),group,i,'miss')
-        require(int(r['ck_n'])>0 and 0<int(r['cpu_ns']) and int(r['ck_at_ns'])<w,group,i,'no progress')
+        require(int(r['ck_n'])>0 and int(r['cpu_ns'])>0 and
+                0<int(r['ck_at_ns'])<w and 0<=int(r['longest_ns'])<w and
+                int(r['ck_chunks'])==int(r['ck_n'])*int(hdr['ck_every'])<=int(r['chunks']),
+                group,i,'no progress')
         gap=max(gap,*(int(r[k]) for k in ('first_ns','longest_ns','tail_ns')))
         values.append(int(r['cpu_ns'])/weights[nice])
     print(f'{arm}\t{n}\t{mode}\t{len(values)}\t{100*min(values)/max(values):.3f}\t{gap/1e6:.3f}')

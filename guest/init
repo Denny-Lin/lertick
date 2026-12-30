@@ -3,6 +3,8 @@ export PATH=/bin HOME=/root
 /bin/busybox --install -s /bin
 finish() {
     echo "GUEST-EXIT $1"
+    # Drain the serial output before the kernel prints its shutdown message.
+    sleep 1
     poweroff -f
 }
 trap 'finish $?' EXIT
