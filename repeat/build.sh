@@ -1,7 +1,6 @@
 #!/bin/bash
 # Build and replay one change and its unmodified control in the job checkout.
 set -euo pipefail
-set -euo pipefail
 src=scx/scheds/experimental/scx_lertick/src/bpf/main.bpf.c
 cp "$src" base.c
 echo 'de552c3acc8bf143c64eebe98b71598ea794560786c3b19c4d5178fdd299f890  base.c' | sha256sum -c -
@@ -16,9 +15,7 @@ for tag in base "$arm"; do
   cc -std=gnu11 -O2 -I"replay-$tag/clean" replay/members.c -o members
   ./members
   sed -n '/^static __always_inline bool head_key(/,/^}/p; /^__noinline u64 earliest_allowed(/,/^}/p' "$src" > head.h
-  owner=0
-  if [ "$tag" = owner ]; then owner=1; fi
-  cc -std=gnu11 -O2 -DOWNER=$owner -I. -I"replay-$tag/clean" replay/heads.c -o heads
+  cc -std=gnu11 -O2 -DOWNER=0 -I. -I"replay-$tag/clean" replay/heads.c -o heads
   ./heads
   if [ "$tag" = snapshot ]; then
     sed -n '/^__noinline bool move_found(/,/^}/p' "$src" > snapshot.h

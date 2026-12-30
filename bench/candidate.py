@@ -75,6 +75,50 @@ def wordloop(src):
                    '\tfor (i = 0; i < LIST_WORDS; i++) {')
 
 
+def splitwalk(src):
+    # Keep list processing in one BPF subprogram to limit verifier state.
+    # Read each visibility word where it was read before.
+    old = '''		bpf_for(j, 0, 64) {
+			if (!lists || sc.unsure)
+				break;
+			low   = lists & -lists;
+			lists ^= low;
+			list  = i * 64 + bit_index(low);
+			if (!scx_bpf_dsq_nr_queued(LIST_DSQ(list)))
+				continue;
+			weigh(&sc, LIST_DSQ(list), list, cpu);
+		}'''
+    helper = '''__noinline void scan_list_word(struct scan *sc, u64 lists,
+			       u32 word, s32 cpu)
+{
+	u32 j, list;
+	u64 low;
+
+	if (!sc)
+		return;
+	bpf_for(j, 0, 64) {
+		if (!lists || sc->unsure)
+			break;
+		low   = lists & -lists;
+		lists ^= low;
+		list  = (word & (LIST_WORDS - 1)) * 64 + bit_index(low);
+		if (!scx_bpf_dsq_nr_queued(LIST_DSQ(list)))
+			continue;
+		weigh(sc, LIST_DSQ(list), list, cpu);
+	}
+}
+
+'''
+    src = wordloop(src)
+    src = replace(src, old, '\t\tscan_list_word(&sc, lists, i, cpu);')
+    src = replace(src, 'u32 i, j, list, cpus = scx_bpf_nr_cpu_ids();',
+                  'u32 i, cpus = scx_bpf_nr_cpu_ids();')
+    src = replace(src, '\tu64 lists, low;\n\tstruct scan sc =',
+                  '\tu64 lists;\n\tstruct scan sc =')
+    marker = '/*\n * Return the queue open to this CPU'
+    return replace(src, marker, helper + marker)
+
+
 def progress(src):
     # Reuse the existing padding. Leave the generic walk unchanged for larger masks.
     src = replace(src, 'u32\t\t\t   pad;', 'u32\t\t\t   members;')
@@ -180,7 +224,11 @@ out:
 	return moved;
 }''')
 
-variants = {'snapshot': snapshot, 'prefwalk': prefwalk, 'wordloop': wordloop, 'move': local_move, 'scan': scan, 'progress': progress, 'owner': owner}
+variants = {
+    'snapshot': snapshot, 'prefwalk': prefwalk, 'wordloop': wordloop,
+    'splitwalk': splitwalk, 'move': local_move, 'scan': scan,
+    'progress': progress, 'owner': owner,
+}
 base = Path('base.c').read_bytes()
 if hashlib.sha256(base).hexdigest() != 'de552c3acc8bf143c64eebe98b71598ea794560786c3b19c4d5178fdd299f890':
     raise ValueError('source mismatch')

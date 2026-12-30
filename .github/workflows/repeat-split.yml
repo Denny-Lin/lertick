@@ -1,0 +1,16 @@
+name: Repeat the split visibility scan
+on:
+  push:
+    branches: ['bench/lertick-fcost-1230']
+    paths: ['.github/workflows/repeat-split.yml']
+permissions:
+  contents: read
+jobs:
+  native:
+    uses: ./.github/workflows/repeat.yml
+    with:
+      trials: '["splitwalk"]'
+  guest:
+    uses: ./.github/workflows/repeat-guest.yml
+    with:
+      trials: '["splitwalk"]'

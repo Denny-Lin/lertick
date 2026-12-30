@@ -1,8 +1,10 @@
 name: Repeat F dispatch experiments on eight virtual CPUs
 on:
-  push:
-    branches: ['bench/lertick-fcost-1230']
-    paths: ['.github/workflows/repeat-guest.yml', 'pin8/init', 'guest/report.py']
+  workflow_call:
+    inputs:
+      trials:
+        type: string
+        required: true
 permissions:
   contents: read
 jobs:
@@ -10,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        arm: [snapshot, prefwalk, wordloop]
+        arm: ${{ fromJSON(inputs.trials) }}
     runs-on: ubuntu-26.04
     timeout-minutes: 24
     env:

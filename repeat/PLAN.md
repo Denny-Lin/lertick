@@ -26,3 +26,12 @@ and confirm throughput on a guest with 8 vCPUs and PostgreSQL pinned to
 CPUs 0–3. Candidate and baseline must pass independently. Keep results
 exploratory if timing differences follow steal time or queue transitions
 cannot be shown to preserve the base policy.
+
+## Follow-up to the bounded-loop load failure
+
+When wordloop failed to load with E2BIG on both architectures, isolate its
+per-word scan in a BPF subprogram (splitwalk). Read each word once in the
+original order and pass that value to the helper. The helper walks the same
+set bits with the original skip, key, and retry comparisons. The masked word
+index agrees with the four values passed by the caller. Use the same hosts,
+pairing and service checks for this isolated follow-up.

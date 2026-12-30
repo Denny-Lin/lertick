@@ -1,8 +1,10 @@
 name: Repeat F dispatch experiments
 on:
-  push:
-    branches: ['bench/lertick-fcost-1230']
-    paths: ['.github/workflows/repeat.yml', 'repeat/**', 'bench/candidate.py', 'replay/**']
+  workflow_call:
+    inputs:
+      trials:
+        type: string
+        required: true
 permissions:
   contents: read
 jobs:
@@ -11,7 +13,7 @@ jobs:
       fail-fast: false
       matrix:
         image: [ubuntu-26.04, ubuntu-26.04-arm]
-        arm: [snapshot, prefwalk, wordloop]
+        arm: ${{ fromJSON(inputs.trials) }}
         repeat: [1, 2]
     runs-on: ${{ matrix.image }}
     timeout-minutes: 17
