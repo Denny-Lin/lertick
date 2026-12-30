@@ -62,10 +62,10 @@ for tag in base "$arm"; do
       grep -Fx 'charge lookup count: 3, expected 1' result/charge-state-fault.err
     fi
   fi
-  if [ "$arm" = blockwalk ]; then
+  if [ "$arm" = blockwalk ] || [ "$arm" = blockcall ]; then
     cc -std=gnu11 -O2 -I"replay-$tag/clean" replay/preferred-order.c -o preferred-order
     ./preferred-order
-    if [ "$tag" = blockwalk ]; then
+    if [ "$tag" = "$arm" ]; then
       cp -r "replay-$tag/clean" preferred-order-fault-headers
       python3 - <<'PYTHON'
 from pathlib import Path

@@ -1,0 +1,16 @@
+name: Verify preferred queue blocks in a separate BPF function
+on:
+  push:
+    branches: ['bench/lertick-fcost-1230']
+    paths: ['.github/workflows/rqwait-blockcall.yml']
+permissions:
+  contents: read
+jobs:
+  native:
+    uses: ./.github/workflows/repeat.yml
+    with:
+      trials: '["blockcall"]'
+  guest:
+    uses: ./.github/workflows/repeat-guest.yml
+    with:
+      trials: '["blockcall"]'

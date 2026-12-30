@@ -195,6 +195,63 @@ def blockwalk(src):
 	}''')
 
 
+def blockcall(src):
+    src = replace(src, 'u64 *at, bool last, bool *whole)',
+                  'u64 *at, bool last, u64 *whole)')
+    a = src.index('/*\n * Weigh the all-CPU list')
+    c = src.index('static __always_inline void weigh_all(', a)
+    b = src.index('\n}', c) + 2
+    return replace(src, src[a:b], '''struct preferred_heads {
+	u64 dsq;
+	u64 raw;
+	u64 at;
+	u64 whole;
+};
+
+/* Walk one block. The verifier checks this work outside the scan loop. */
+__noinline int preferred_block(struct preferred_heads *heads, s32 cpu,
+			       u32 cpus, u32 block, bool last)
+{
+	u32 i, j;
+
+	if (!heads)
+		return 0;
+#ifdef __clang__
+	#pragma clang loop unroll(disable)
+#endif
+	for (j = 0; j < 4; j++) {
+		i = block * 4 + j;
+		if (i >= cpus)
+			break;
+		if (i != (u32)cpu &&
+		    fold_head(PREFERRED_DSQ(i), cpu, &heads->dsq, &heads->raw,
+			      &heads->at, last, &heads->whole))
+			return 1;
+	}
+	return 0;
+}
+
+''' + src[a:c] + '''static __always_inline void weigh_all(struct scan *sc, u32 all, s32 cpu,
+				      u32 cpus)
+{
+	struct preferred_heads heads = { .dsq = PREFERRED_DSQ(cpu), .whole = true };
+	bool last = sc->last;
+	u32 block;
+
+	if (sc->unsure)
+		return;
+	if (fold_head(PREFERRED_DSQ(cpu), cpu, &heads.dsq, &heads.raw,
+		      &heads.at, last, &heads.whole))
+		goto out;
+	bpf_for(block, 0, cpus / 4 + (cpus % 4 != 0)) {
+		if (preferred_block(&heads, cpu, cpus, block, last))
+			goto out;
+	}
+out:
+	weigh_head(sc, heads.dsq, heads.raw, heads.at, all, cpu, heads.whole);
+}''')
+
+
 def prefwalk(src):
     # The current CPU was already read before this loop.
     src = replace(src, 'bpf_for(i, 0, cpus) {\n\t\tif (i != (u32)cpu &&\n'
@@ -385,7 +442,7 @@ out:
 }''')
 
 variants = {
-    'foundarg': foundarg, 'stackkey': stackkey, 'shiftarg': shiftarg, 'chargearg': chargearg, 'blockwalk': blockwalk,
+    'foundarg': foundarg, 'stackkey': stackkey, 'shiftarg': shiftarg, 'chargearg': chargearg, 'blockwalk': blockwalk, 'blockcall': blockcall,
     'snapshot': snapshot, 'prefwalk': prefwalk, 'wordloop': wordloop,
     'splitwalk': splitwalk, 'departed': departed, 'move': local_move, 'scan': scan,
     'progress': progress, 'owner': owner,

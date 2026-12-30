@@ -31,10 +31,15 @@ static void run_scan(int n, int unsure, bool last)
 	u64 mask = (1ULL << n) - 1;
 	int self = n == 1 ? 0 : 1;
 	u64 selected;
+	u64 tail_key = last || unsure >= 0 ? T0 + 40 * Q : T0 + 1;
 
 	reset(n);
 	tail = make(0, mask, n - 1, 100);
-	host_insert(tail, PREFERRED_DSQ(n - 1), Q, T0 + 1);
+	host_insert(tail, PREFERRED_DSQ(n - 1), Q, tail_key);
+	if (last || unsure >= 0) {
+		host_cs[self].z[shift_index(LIST_ALL)] = 3 * Q;
+		host_cs[n - 1].h = T0 + 80 * Q;
+	}
 	if (unsure >= 0) {
 		u = make(1, mask, unsure, 100);
 		unsure_dsq = PREFERRED_DSQ(unsure);
@@ -48,7 +53,13 @@ static void run_scan(int n, int unsure, bool last)
 		CHECK(host_found.raw == VTIME_UNSURE);
 	} else {
 		CHECK(selected == PREFERRED_DSQ(n - 1));
-		CHECK(host_found.raw == T0 + 1);
+		CHECK(host_found.raw == tail_key);
+		if (last) {
+			u64 z = (unsure >= 0 ? 3 : 24) * Q;
+
+			CHECK(host_cs[self].z[shift_index(LIST_ALL)] == z);
+			CHECK(host_found.cmp == tail_key - z);
+		}
 	}
 }
 
@@ -58,6 +69,7 @@ int main(void)
 		run_scan(n, -1, false);
 	run_scan(9, 4, false);
 	run_scan(9, 4, true);
+	run_scan(9, -1, true);
 	puts("preferred head read order and retry checked for 1–16 simulated CPUs");
 	return 0;
 }

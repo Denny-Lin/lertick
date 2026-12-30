@@ -69,3 +69,10 @@ in order. No mask or CPU limit is introduced. The replay checks the full
 read sequence for 1–16 simulated CPUs, including a partial final group,
 and validates retry versus stop at an untrusted head. The actual BPF
 must still pass verifier and attach on both Linux runner architectures.
+
+The first blockwalk passed the replays but Linux rejected the BPF load
+with E2BIG on both architectures. Blockcall runs the same four-ID walk
+in a separately verified BPF subprogram with initialized shared scan
+state. It keeps the same order and live field operations. A nonzero
+shift fixture verifies that an incomplete last scan retains its old
+shift, while the complete scan raises it before comparing the head.
