@@ -43,12 +43,19 @@ if ! grep -qx '# CONFIG_MODULES is not set' "$cfg"; then
 fi
 test "$bad" = 0
 cp "$cfg" kernel-images/config
+# kernelrelease does not refresh auto.conf. Prepare it from the final .config.
+make -C linux-lab O="$out" -j"$(nproc)" prepare > kernel-evidence/prepare.log 2>&1 || {
+    tail -100 kernel-evidence/prepare.log
+    exit 1
+}
+cp "$out/include/config/auto.conf" kernel-evidence/auto.conf
 make -s -C linux-lab O="$out" kernelrelease | tee kernel-images/release kernel-evidence/release
 test "$(cat kernel-images/release)" = 7.0.0-rqwait
 make -C linux-lab O="$out" -j"$(nproc)" bzImage > kernel-evidence/base.log 2>&1 || {
     tail -100 kernel-evidence/base.log
     exit 1
 }
+cmp "$out/include/config/kernel.release" kernel-images/release
 cp "$out/arch/x86/boot/bzImage" kernel-images/base
 cmp "$cfg" kernel-images/config
 python3 rqwait/kernel-unlink.py
@@ -59,6 +66,7 @@ make -C linux-lab O="$out" -j"$(nproc)" bzImage > kernel-evidence/unlink.log 2>&
     tail -100 kernel-evidence/unlink.log
     exit 1
 }
+cmp "$out/include/config/kernel.release" kernel-images/release
 cp "$out/arch/x86/boot/bzImage" kernel-images/unlink
 cmp "$cfg" kernel-images/config
 if cmp -s kernel-images/base kernel-images/unlink; then exit 1; fi
