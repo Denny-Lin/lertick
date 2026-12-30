@@ -23,7 +23,12 @@ fentry:scx_bpf_dsq_move
 				@dsq_addr[cpu] = (uint64)$it->dsq +
 						 offsetof(struct scx_dispatch_q, lock) +
 						 offsetof(struct raw_spinlock, raw_lock);
-				@left[cpu] = (uint64)((uint64)$p->scx.dsq != (uint64)$it->dsq);
+				@left[cpu] = 0;
+				$pdsq = (uint64)$p->scx.dsq;
+				$itdsq = (uint64)$it->dsq;
+				if ($pdsq != $itdsq) {
+					@left[cpu] = 1;
+				}
 				@away[cpu] = (uint64)0;
 				@home[cpu] = (uint64)0;
 				@dsq[cpu] = (uint64)0;
