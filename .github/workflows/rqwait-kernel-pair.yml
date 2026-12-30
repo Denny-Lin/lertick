@@ -1,8 +1,6 @@
-name: Compare verified v7.0 images after the guest packing fix
+name: Compare the archived v7.0 images with PostgreSQL
 on:
-  push:
-    branches: ['bench/lertick-fcost-1230']
-    paths: ['.github/workflows/rqwait-kernel-pair.yml', '.github/workflows/rqwait-kernel-bench.yml', 'rqwait/kernel-kvm.sh', 'rqwait/kernel-init']
+  workflow_dispatch:
 permissions:
   contents: read
   actions: read
@@ -10,5 +8,5 @@ jobs:
   compare:
     uses: ./.github/workflows/rqwait-kernel-bench.yml
     with:
-      image-run: '52834159086'
-      image-manifest: '6fbecaaba8388dcbaf0db9d66008a53d6ae26b4bf745133edcaa2d39960863c9'
+      image-run: '52837761060'
+      image-manifest: 'ecbb46e7cd0cbcf840d866fef4ba4e119bf37ec17d1a4997e38708c426d2fd5d'

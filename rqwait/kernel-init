@@ -25,14 +25,17 @@ ln -s /proc/self/fd /dev/fd
 cd /tmp
 set -- $(cat /proc/cmdline)
 tag=
+workload=pg
 for flag do
     case "$flag" in
         rqwait.kernel=base) tag=base ;;
         rqwait.kernel=unlink) tag=unlink ;;
+        rqwait.workload=hackbench) workload=hackbench ;;
     esac
 done
 test -n "$tag"
 echo "RQWAIT-KERNEL $tag"
+echo "RQWAIT-WORKLOAD $workload"
 s=/sys/kernel/sched_ext
 uname -mr
 test "$(uname -r)" = 7.0.0-rqwait
@@ -43,21 +46,28 @@ test "$(cat /sys/devices/system/cpu/online)" = 0-7
 test -r /sys/kernel/btf/vmlinux
 grep '^flags' /proc/cpuinfo | head -1 | grep -q 'hypervisor'
 set +x
-export PATH=/usr/lib/postgresql/18/bin:/usr/bin:/bin LC_ALL=C HOME=/tmp/pg USER=lab
-mkdir pg
-chown 1000:1000 pg
-cd pg
-aspg() {
-    taskset 0xf /usr/bin/setpriv --reuid=1000 --regid=1000 --clear-groups "$@"
-}
-aspg initdb --no-sync --no-locale -A trust -D data
-aspg pg_ctl -D data -l serverlog -o '-k /tmp/pg -c listen_addresses= -c jit=off' -w start || { cat serverlog; exit 2; }
-grep -E 'Cpus_allowed_list:[[:space:]]+0-3$' /proc/"$(head -1 data/postmaster.pid)"/status
-pg() {
-    aspg pgbench -h /tmp/pg "$@" postgres
-}
-pg -i -s 10 -q
-pg -S -s 10 -c 16 -j 4 -T 4
+if test "$workload" = pg; then
+    export PATH=/usr/lib/postgresql/18/bin:/usr/bin:/bin LC_ALL=C HOME=/tmp/pg USER=lab
+    mkdir pg
+    chown 1000:1000 pg
+    cd pg
+    aspg() {
+        taskset 0xf /usr/bin/setpriv --reuid=1000 --regid=1000 --clear-groups "$@"
+    }
+    aspg initdb --no-sync --no-locale -A trust -D data
+    aspg pg_ctl -D data -l serverlog -o '-k /tmp/pg -c listen_addresses= -c jit=off' -w start || { cat serverlog; exit 2; }
+    grep -E 'Cpus_allowed_list:[[:space:]]+0-3$' /proc/"$(head -1 data/postmaster.pid)"/status
+    pg() {
+        aspg pgbench -h /tmp/pg "$@" postgres
+    }
+    pg -i -s 10 -q
+    pg -S -s 10 -c 16 -j 4 -T 4
+else
+    taskset 0xf grep -E 'Cpus_allowed_list:[[:space:]]+0-3$' /proc/self/status
+    printf 'RQWAIT-HACKBENCH '
+    sha256sum /bin/hackbench
+    taskset 0xf /bin/hackbench -g 8 -l 80 > warm
+fi
 grep -qx disabled "$s/state"
 seq0=$(cat "$s/enable_seq")
 /arms/base/scx_lertick >loader 2>&1 &
@@ -71,7 +81,11 @@ grep -qx enabled "$s/state"
 test "$(cat "$s/enable_seq")" -eq "$((seq0+1))"
 printf 'RQWAIT-LOADER '
 sha256sum "/proc/$pid/exe"
-pg -n -S -s 10 -c 16 -j 4 -T 4 > warm
+if test "$workload" = pg; then
+    pg -n -S -s 10 -c 16 -j 4 -T 4 > warm
+else
+    taskset 0xf /bin/hackbench -g 8 -l 160 > warm
+fi
 for i in 1 2 3 4; do
     echo "MOVE-WINDOW $i $tag"
     if test "$i" = 4; then
@@ -86,7 +100,9 @@ for i in 1 2 3 4; do
     fi
     cat "$s/root/events" > events0
     head -1 /proc/stat > stat0
-    if test "$i" = 4; then
+    if test "$workload" = hackbench; then
+        taskset 0xf /bin/hackbench -g 64 -l 1000 > summary
+    elif test "$i" = 4; then
         pg -n -S -s 10 -c 16 -j 4 -T 6 > summary
     else
         pg -n -S -s 10 -c 16 -j 4 -T 6 -l --sampling-rate=0.10 --log-prefix="lat-$i" > summary
@@ -102,7 +118,7 @@ for i in 1 2 3 4; do
     cat stat0 stat1 summary
     sed "s/^/EVENTS-BEFORE /" events0
     sed "s/^/EVENTS-AFTER /" events1
-    if test "$i" != 4; then
+    if test "$workload" = pg && test "$i" != 4; then
         awk 'NF >= 6 && $3 ~ /^[0-9]+$/ {print $3; next} {bad=1} END {exit bad+0}' lat-"$i".* > durations
         sort -n durations > sorted
         n=$(wc -l < sorted)
@@ -115,7 +131,15 @@ for i in 1 2 3 4; do
         base64 "latency-$i.gz"
         echo "LATENCY-END $i"
     fi
-    grep -q 'number of failed transactions: 0 (' summary
+    if test "$workload" = pg; then
+        grep -q 'number of failed transactions: 0 (' summary
+    else
+        awk '/^Time:/ {
+                 seen++
+                 if (NF == 2 && $2 ~ /^[0-9]+([.][0-9]+)?$/ && $2 + 0 > 0)
+                     valid++
+             } END {exit !(seen == 1 && valid == 1)}' summary
+    fi
     grep -qx enabled "$s/state"
     test "$(cat "$s/enable_seq")" -eq "$((seq0+1))"
     echo "MOVE-DONE $i $tag"
@@ -125,5 +149,7 @@ kill -INT "$pid"
 wait "$pid" || { cat loader; exit 1; }
 grep -q 'EXIT: unregistered from user space' loader
 grep -qx disabled "$s/state"
-aspg pg_ctl -D data -m fast -w stop
+if test "$workload" = pg; then
+    aspg pg_ctl -D data -m fast -w stop
+fi
 echo SHARE-FINISHED

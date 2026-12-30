@@ -8,6 +8,9 @@ on:
       image-manifest:
         type: string
         default: ''
+      workload:
+        type: string
+        default: pg
 permissions:
   contents: read
   actions: read
@@ -53,6 +56,9 @@ jobs:
           cat /sys/devices/system/cpu/{possible,online}
           sudo apt-get -o Acquire::Retries=3 update -qq
           sudo apt-get install -y --no-install-recommends clang-20 llvm-20 libclang-20-dev libelf-dev libbpf-dev libzstd-dev libcap-ng-dev pkg-config protobuf-compiler postgresql-18 postgresql-client-18 bpftrace qemu-system-x86 busybox-static cpio
+      - name: Install hackbench
+        if: inputs.workload == 'hackbench'
+        run: sudo apt-get install -y --no-install-recommends rt-tests
       - name: Build the unchanged F loader
         run: |
           set -euo pipefail
@@ -68,6 +74,7 @@ jobs:
           REPLICA: ${{ matrix.replica }}
           IMAGE_RUN: ${{ inputs.image-run }}
           IMAGE_MANIFEST: ${{ inputs.image-manifest }}
+          WORKLOAD: ${{ inputs.workload }}
         run: |
           set -euo pipefail
           if test "$IMAGE_RUN" != "$GITHUB_RUN_ID"; then
@@ -76,7 +83,7 @@ jobs:
           printf '%s\n' "$IMAGE_RUN" > result/kernel-source-run
           cc -Wall -Wextra -Werror -O2 bench/snap.c -lbpf -o snap
           printf '%s\n' "${GITHUB_RUN_ID}" "${GITHUB_SHA}" > result/run
-          bash rqwait/kernel-kvm.sh "$REPLICA"
+          bash rqwait/kernel-kvm.sh "$REPLICA" "$WORKLOAD"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

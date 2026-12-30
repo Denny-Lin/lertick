@@ -135,3 +135,16 @@ faster arm also has less steal in 10/12 pairs. Treat this as a noisy
 lead. Use two new guest allocations and the same three-run replication,
 noise, latency, CPU and service criteria as for blockcall. No threshold
 changes and no existing arm changes are required to run the repeat.
+
+## Cross-check the kernel change with message passing
+
+Keep the same matched v7.0 images and F loader. Replace PG with
+hackbench `-g 64 -l 1000` pinned to CPUs 0–3 of the eight-vCPU guest.
+As in the PG plan, each runner has opposite-order boot pairs and F/F
+and patched/patched controls. Use three untraced hackbench timings per
+boot and take their median; the traced run is only for lock attribution.
+Report each boot-pair change in wall time and busy CPU cost for the
+fixed work, plus source-rq wait per failed move and the estimated
+queued-wait time for one invocation. Require consistent paired gains
+beyond the controls on both runners and successful separate worker
+checks before calling a repeatable effect on hackbench.
