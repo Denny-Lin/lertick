@@ -1,8 +1,6 @@
 name: Isolated changes on four of eight virtual CPUs
 on:
-  push:
-    branches: ['bench/lertick-fcost-1230']
-    paths: ['.github/workflows/pin8.yml', 'pin8/**']
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:

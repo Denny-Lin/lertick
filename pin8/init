@@ -49,13 +49,15 @@ case "$(cat /cases)" in
     'base move progress owner E')
         order='E base base base move progress base base owner move base base progress owner base base owner progress base base move owner base base progress move base E'
         expected=28 ;;
-    'base snapshot E')
-        # Within each block, A/A followed by four balanced F/snapshot pairs.
-        order='E
-            base base base snapshot snapshot base snapshot base base snapshot
-            base base snapshot base base snapshot base snapshot snapshot base
-            base base base snapshot snapshot base base snapshot snapshot base
-            E'
+    'base snapshot E'|'base prefwalk E'|'base wordloop E')
+        # Within each block, A/A followed by four balanced F/trial pairs.
+        set -- $(cat /cases)
+        trial=$2
+        order="E
+            base base base $trial $trial base $trial base base $trial
+            base base $trial base base $trial base $trial $trial base
+            base base base $trial $trial base base $trial $trial base
+            E"
         expected=32 ;;
     *) exit 2 ;;
 esac

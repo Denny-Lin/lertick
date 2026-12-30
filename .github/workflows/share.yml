@@ -1,8 +1,6 @@
 name: F share on 8 virtual CPUs
 on:
-  push:
-    branches: ['bench/lertick-fcost-1230']
-    paths: ['.github/workflows/share.yml', 'guest/**']
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
