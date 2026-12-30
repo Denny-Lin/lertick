@@ -261,6 +261,11 @@ def barrierreg(src):
 		barrier_var(old);''')
 
 
+def mapreuse(src):
+    # Compose only the lookup eliminations that each loaded on both architectures.
+    return chargearg(shiftarg(stackkey(src)))
+
+
 def prefwalk(src):
     # The current CPU was already read before this loop.
     src = replace(src, 'bpf_for(i, 0, cpus) {\n\t\tif (i != (u32)cpu &&\n'
@@ -451,7 +456,7 @@ out:
 }''')
 
 variants = {
-    'foundarg': foundarg, 'stackkey': stackkey, 'shiftarg': shiftarg, 'chargearg': chargearg, 'blockwalk': blockwalk, 'blockcall': blockcall, 'barrierreg': barrierreg,
+    'foundarg': foundarg, 'stackkey': stackkey, 'shiftarg': shiftarg, 'chargearg': chargearg, 'blockwalk': blockwalk, 'blockcall': blockcall, 'barrierreg': barrierreg, 'mapreuse': mapreuse,
     'snapshot': snapshot, 'prefwalk': prefwalk, 'wordloop': wordloop,
     'splitwalk': splitwalk, 'departed': departed, 'move': local_move, 'scan': scan,
     'progress': progress, 'owner': owner,

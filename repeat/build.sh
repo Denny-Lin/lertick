@@ -17,9 +17,9 @@ for tag in base "$arm"; do
   sed -n '/^static __always_inline bool head_key(/,/^}/p; /^__noinline u64 earliest_allowed(/,/^}/p' "$src" > head.h
   cc -std=gnu11 -O2 -DOWNER=0 -I. -I"replay-$tag/clean" replay/heads.c -o heads
   ./heads
-  if [ "$arm" = foundarg ] || [ "$arm" = stackkey ]; then
+  if [ "$arm" = foundarg ] || [ "$arm" = stackkey ] || [ "$arm" = mapreuse ]; then
     expected=2
-    case "$tag" in foundarg) expected=1 ;; stackkey) expected=0 ;; esac
+    case "$tag" in foundarg) expected=1 ;; stackkey|mapreuse) expected=0 ;; esac
     cc -std=gnu11 -O2 -DLOOKUPS=$expected -I"replay-$tag/clean" \
         replay/scan-result.c -o scan-result
     ./scan-result
@@ -32,10 +32,12 @@ for tag in base "$arm"; do
       grep -Fx 'found lookup count: 2, expected 1' result/scan-result-fault.err
     fi
   fi
-  if [ "$arm" = shiftarg ]; then
+  if [ "$arm" = shiftarg ] || [ "$arm" = mapreuse ]; then
     expected=2
-    if [ "$tag" = shiftarg ]; then expected=1; fi
-    cc -std=gnu11 -O2 -DSTATE_LOOKUPS=$expected -I"replay-$tag/clean" \
+    scan_flags=()
+    if [ "$tag" = "$arm" ]; then expected=1; fi
+    if [ "$tag" = mapreuse ]; then scan_flags=(-DRESULT_ARG); fi
+    cc -std=gnu11 -O2 -DSTATE_LOOKUPS=$expected "${scan_flags[@]}" -I"replay-$tag/clean" \
         replay/scan-state.c -o scan-state
     ./scan-state
     if [ "$tag" = base ]; then
@@ -47,9 +49,9 @@ for tag in base "$arm"; do
       grep -Fx 'state lookup count: 2, expected 1' result/scan-state-fault.err
     fi
   fi
-  if [ "$arm" = chargearg ]; then
+  if [ "$arm" = chargearg ] || [ "$arm" = mapreuse ]; then
     expected=3
-    if [ "$tag" = chargearg ]; then expected=1; fi
+    if [ "$tag" = "$arm" ]; then expected=1; fi
     cc -std=gnu11 -O2 -DCHARGE_LOOKUPS=$expected -I"replay-$tag/clean" \
         replay/charge-state.c -o charge-state
     ./charge-state

@@ -1,0 +1,16 @@
+name: Test the three CPU-state and result lookup reductions together
+on:
+  push:
+    branches: ['bench/lertick-fcost-1230']
+    paths: ['.github/workflows/rqwait-mapreuse.yml']
+permissions:
+  contents: read
+jobs:
+  native:
+    uses: ./.github/workflows/repeat.yml
+    with:
+      trials: '["mapreuse"]'
+  guest:
+    uses: ./.github/workflows/repeat-guest.yml
+    with:
+      trials: '["mapreuse"]'

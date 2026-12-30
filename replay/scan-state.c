@@ -12,6 +12,15 @@ static void looks(u32 expected)
 	}
 }
 
+static u64 run_scan(u32 list, u64 prev_key)
+{
+#ifdef RESULT_ARG
+	return earliest_queue(0, list, prev_key, false, &host_found);
+#else
+	return earliest_queue(0, list, prev_key, false);
+#endif
+}
+
 int main(void)
 {
 	struct task_struct *t;
@@ -25,7 +34,7 @@ int main(void)
 		host_cs[0].z[shift_index(LIST_ALL)] = Q;
 		host_no_state = missing;
 		host_state_lookups = 0;
-		CHECK(earliest_queue(0, 0, 0, false) == PREFERRED_DSQ(0));
+		CHECK(run_scan(0, 0) == PREFERRED_DSQ(0));
 		CHECK(host_found.raw == T0);
 		CHECK(host_found.cmp == (missing ? T0 : T0 - Q));
 		looks(STATE_LOOKUPS);
@@ -38,7 +47,7 @@ int main(void)
 		host_cs[1].h = T0 + 40 * Q;
 		host_no_state = missing;
 		host_state_lookups = 0;
-		CHECK(earliest_queue(0, 2, T0 + 40 * Q, false) == SCX_DSQ_INVALID);
+		CHECK(run_scan(2, T0 + 40 * Q) == SCX_DSQ_INVALID);
 		CHECK(host_found.raw == 77);
 		CHECK(host_cs[0].z[shift_index(2)] == (missing ? 0 : 8 * Q));
 		CHECK(host_stats[LERTICK_STAT_SHIFTS] == (missing ? 0 : 1));

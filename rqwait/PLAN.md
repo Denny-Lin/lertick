@@ -94,3 +94,15 @@ largest absolute F/F control, and at least six of eight pairs must be
 faster. Pooled CPU per transaction and p99/p99.9 must not increase. Use
 x86-64 to check for regressions, with the same A/A windows. Confirm any
 ARM win on two additional ARM runners before proposing it.
+
+## Combine the three lookup removals after isolating them
+
+The [scan-result](https://github.com/Denny-Lin/lertick/actions/runs/52829537465),
+[current scan state](https://github.com/Denny-Lin/lertick/actions/runs/52831690938)
+and [charging state](https://github.com/Denny-Lin/lertick/actions/runs/52833310971)
+trials each built, attached and passed the service workloads. None found
+repeatable throughput gains individually. Mapreuse tests whether savings
+from stackkey, shiftarg and chargearg together exceed the same baseline
+variation. Run all fixtures on both arms and require baseline with
+optimized counts to fail. Preferred order and the original move path stay
+outside this trial. The kernel experiments use their own unmodified F.
