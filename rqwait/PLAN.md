@@ -51,3 +51,12 @@ EEVDF controls in separate guests. The queued-spin probe excludes the pending-bi
 use the same native queued spinlock path (`nopvspin`), and a missing or
 zero source-lock sample cannot establish a reduction. No experiment changes a kernel on
 the GitHub host or on the user's machine.
+
+## Charging without repeated map lookup
+
+Chargearg leaves the charge, progress formula and live field reads as
+before. During a task's first slice, reuse the mapping of the CPU state
+instead of looking up the same array entry three times. This reduces
+work in cgroup-independent accounting paths that can hold a runqueue
+lock during remote movement. Test shifted progress, repeated observations
+and missing state, then use the same paired performance and 1–8 tests.

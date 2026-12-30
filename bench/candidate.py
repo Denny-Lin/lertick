@@ -133,6 +133,42 @@ def shiftarg(src):
     return src
 
 
+def chargearg(src):
+    src = replace(src, '''/* @cpu ran a task whose key it compared as @e: its progress moves up. */
+static __always_inline void progress_raise(s32 cpu, u64 e)
+{
+	struct cpu_state *st = cpu_state(cpu);
+
+	if (st && time_after(e, st->h))
+		WRITE_ONCE(st->h, e);
+}''', '''/* The CPU ran a task whose key it compared as @e: its progress moves up. */
+static __always_inline void progress_raise_state(struct cpu_state *st, u64 e)
+{
+	if (st && time_after(e, st->h))
+		WRITE_ONCE(st->h, e);
+}
+
+static __always_inline void progress_raise(s32 cpu, u64 e)
+{
+	progress_raise_state(cpu_state(cpu), e);
+}''')
+    src = replace(src, '''	u64 now = p->se.sum_exec_runtime, x, u0 = tctx->usage, v0;
+	s32 cpu;''', '''	u64 now = p->se.sum_exec_runtime, x, u0 = tctx->usage, v0;''')
+    src = replace(src, '''			u64 v1 = MIN(tctx->usage - tctx->join_usage, slice_ns);
+			u64 z, e, h, k;
+
+			cpu = scx_bpf_task_cpu(p);
+			z   = list_z(tctx->list, cpu);
+			h   = progress_of(cpu) + (v1 - v0);''', '''			struct cpu_state *st = cpu_state(scx_bpf_task_cpu(p));
+			u64 v1 = MIN(tctx->usage - tctx->join_usage, slice_ns);
+			u64 z, e, h, k;
+
+			z = st ? list_zs(st, tctx->list) : 0;
+			h = (st ? READ_ONCE(st->h) : 0) + (v1 - v0);''')
+    return replace(src, '\t\t\tprogress_raise(cpu, e);',
+                   '\t\t\tprogress_raise_state(st, e);')
+
+
 def prefwalk(src):
     # The current CPU was already read before this loop.
     src = replace(src, 'bpf_for(i, 0, cpus) {\n\t\tif (i != (u32)cpu &&\n'
@@ -323,7 +359,7 @@ out:
 }''')
 
 variants = {
-    'foundarg': foundarg, 'stackkey': stackkey, 'shiftarg': shiftarg,
+    'foundarg': foundarg, 'stackkey': stackkey, 'shiftarg': shiftarg, 'chargearg': chargearg,
     'snapshot': snapshot, 'prefwalk': prefwalk, 'wordloop': wordloop,
     'splitwalk': splitwalk, 'departed': departed, 'move': local_move, 'scan': scan,
     'progress': progress, 'owner': owner,

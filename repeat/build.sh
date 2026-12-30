@@ -47,6 +47,21 @@ for tag in base "$arm"; do
       grep -Fx 'state lookup count: 2, expected 1' result/scan-state-fault.err
     fi
   fi
+  if [ "$arm" = chargearg ]; then
+    expected=3
+    if [ "$tag" = chargearg ]; then expected=1; fi
+    cc -std=gnu11 -O2 -DCHARGE_LOOKUPS=$expected -I"replay-$tag/clean" \
+        replay/charge-state.c -o charge-state
+    ./charge-state
+    if [ "$tag" = base ]; then
+      cc -std=gnu11 -O2 -DCHARGE_LOOKUPS=1 -I"replay-base/clean" \
+          replay/charge-state.c -o charge-state-fault
+      rc=0
+      ./charge-state-fault 2>result/charge-state-fault.err || rc=$?
+      test "$rc" = 47
+      grep -Fx 'charge lookup count: 3, expected 1' result/charge-state-fault.err
+    fi
+  fi
   if [ "$arm" = departed ]; then
     sed -n '/^__noinline bool move_found(/,/^}/p' "$src" > move.h
     trial=0
