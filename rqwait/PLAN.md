@@ -196,3 +196,19 @@ in pooled busy CPU per invocation. Keep the results separate from the
 kernel-only hackbench test and from PG. Archive launch arguments,
 combined output and exit codes for both warm-up and measured runs.
 The worker and order checks for the same source remain separate.
+
+## Confirm the stable-head move candidate
+
+Snapshot was faster in 15/16 short native four-CPU pairs, on all four
+runner medians, and had lower CPU per transaction and both tails. Its
+pooled +0.82% TPS came in below the largest 1.07% F/F control. The short
+8-vCPU guest gave +0.41% in 8/12 pairs against 1.95% F/F.
+
+Keep the previously replayed snapshot source and run the same 30-second
+PG plan as for mapreuse, with four native allocations and two 8-vCPU
+guest allocations. Snapshot retains the kernel's move and iterator
+cutoff, and it falls back to the locked iterator when the head is
+uncertain. Require the same preexisting throughput, CPU, tail and worker
+gates. If a sustained width clears them, check the source-runqueue wait
+separately under the same workload before attributing the gain to the
+remote lock. [Short-window evidence](../repeat/RESULTS.md)
