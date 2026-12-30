@@ -1,4 +1,4 @@
-name: Repeat the split visibility scan
+name: Repeat the split visibility scan with a scalar return
 on:
   push:
     branches: ['bench/lertick-fcost-1230']

@@ -88,14 +88,14 @@ def splitwalk(src):
 				continue;
 			weigh(&sc, LIST_DSQ(list), list, cpu);
 		}'''
-    helper = '''__noinline void scan_list_word(struct scan *sc, u64 lists,
+    helper = '''__noinline int scan_list_word(struct scan *sc, u64 lists,
 			       u32 word, s32 cpu)
 {
 	u32 j, list;
 	u64 low;
 
 	if (!sc)
-		return;
+		return 0;
 	bpf_for(j, 0, 64) {
 		if (!lists || sc->unsure)
 			break;
@@ -106,6 +106,7 @@ def splitwalk(src):
 			continue;
 		weigh(sc, LIST_DSQ(list), list, cpu);
 	}
+	return 0;
 }
 
 '''

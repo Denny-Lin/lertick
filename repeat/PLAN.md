@@ -35,3 +35,8 @@ original order and pass that value to the helper. The helper walks the same
 set bits with the original skip, key, and retry comparisons. The masked word
 index agrees with the four values passed by the caller. Use the same hosts,
 pairing and service checks for this isolated follow-up.
+
+The v7.0 BTF verifier requires a scalar return for a global BPF subprogram.
+After the first splitwalk build failed with EINVAL, test the same helper
+with an integer return. The caller still obtains the result in scan state.
+Keep the first build's logs separately.
