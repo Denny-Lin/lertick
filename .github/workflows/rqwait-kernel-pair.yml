@@ -1,0 +1,14 @@
+name: Compare verified v7.0 images after the guest packing fix
+on:
+  push:
+    branches: ['bench/lertick-fcost-1230']
+    paths: ['.github/workflows/rqwait-kernel-pair.yml', '.github/workflows/rqwait-kernel-bench.yml', 'rqwait/kernel-kvm.sh', 'rqwait/kernel-init']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compare:
+    uses: ./.github/workflows/rqwait-kernel-bench.yml
+    with:
+      image-run: '52834159086'
+      image-manifest: '6fbecaaba8388dcbaf0db9d66008a53d6ae26b4bf745133edcaa2d39960863c9'

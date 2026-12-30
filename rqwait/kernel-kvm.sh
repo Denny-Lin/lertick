@@ -12,8 +12,9 @@ mkdir -p rootfs/{etc,usr,bin,sys,dev,proc,root,tmp,var,run,arms,boot} result
 cp /usr/bin/busybox rootfs/bin/
 cp -r bin/base rootfs/arms/
 cp --parents -L /usr/bin/bpftrace rootfs/
-ldd bin/base/scx_lertick /usr/bin/bpftrace | tee result/ldd \
-    | awk '{for (i=1;i<=NF;i++) if ($i ~ /^\//) print $i}' | sort -u \
+ldd bin/base/scx_lertick > result/ldd
+ldd /usr/bin/bpftrace >> result/ldd
+awk '{for (i=1;i<=NF;i++) if ($i ~ /^\//) print $i}' result/ldd | sort -u \
     | while read -r lib; do cp -L --parents "$lib" rootfs/; done
 bash half8/pack.sh
 cp rqwait/kernel-init rootfs/init
