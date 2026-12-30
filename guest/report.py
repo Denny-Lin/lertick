@@ -48,9 +48,15 @@ for group, block in zip(expected,re.split('^WINDOW ',s,flags=re.M)[1:],strict=Tr
         require(int(r['ready_ns'])<=0<=int(r['wake_ns'])<=int(r['first_ns'])<=
                 int(r['last_ns'])<w and int(r['tail_ns'])==w-int(r['last_ns']),group,i,'miss')
         require(int(r['ck_n'])>0 and int(r['cpu_ns'])>0 and
-                0<int(r['ck_at_ns'])<w and 0<=int(r['longest_ns'])<w and
-                int(r['ck_chunks'])==int(r['ck_n'])*int(hdr['ck_every'])<=int(r['chunks']),
+                0<int(r['ck_at_ns'])<w and 0<=int(r['longest_ns'])<w,
                 group,i,'no progress')
+        # share.c records chunk 1, then 32, 64, ... . The last clock
+        # read may cross end_ns and leave the previous checkpoint.
+        count=int(r['ck_n'])
+        expected_chunk=1 if count==1 else (count-1)*32
+        require(int(hdr['ck_every'])==32 and
+                int(r['ck_chunks'])==expected_chunk<=int(r['chunks'])<=count*32,
+                group,i,'checkpoint')
         gap=max(gap,*(int(r[k]) for k in ('first_ns','longest_ns','tail_ns')))
         values.append(int(r['cpu_ns'])/weights[nice])
     print(f'{arm}\t{n}\t{mode}\t{len(values)}\t{100*min(values)/max(values):.3f}\t{gap/1e6:.3f}')

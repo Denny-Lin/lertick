@@ -45,6 +45,7 @@ i=next(i for i,l in enumerate(t) if l.startswith('WINDOW E 8 mixed'))+3
 bad('missing final worker',''.join(t[:i+23]+t[i+24:]),'zip()')
 bad('extra worker',''.join(t[:i+24]+[t[i+23]]+t[i+24:]),'workers')
 for name, field, value, error in [('zero service',20,'0','no progress'),
+                                  ('wrong checkpoint',19,'1','checkpoint'),
                                   ('wrong nice',3,'6','invalid'),
                                   ('bad mask',4,'7','worker'),
                                   ('missed first',12,'3600000000','miss'),
@@ -53,4 +54,4 @@ for name, field, value, error in [('zero service',20,'0','no progress'),
     require(cols[field]!=value,name)
     cols[field]=value
     bad(name,''.join(t[:i]+[' '.join(cols)+'\n']+t[i+1:]),error)
-print('All 80 groups decoded. First 79 match. Eight negative checks passed.')
+print('All 80 groups decoded. First 79 match. Nine negative checks passed.')
