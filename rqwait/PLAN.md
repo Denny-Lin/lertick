@@ -60,3 +60,12 @@ instead of looking up the same array entry three times. This reduces
 work in cgroup-independent accounting paths that can hold a runqueue
 lock during remote movement. Test shifted progress, repeated observations
 and missing state, then use the same paired performance and 1–8 tests.
+
+## Preferred-queue iterator cost
+
+Blockwalk visits four consecutive CPU IDs per numeric iterator step,
+keeping the local preferred DSQ first and visiting every other CPU ID
+in order. No mask or CPU limit is introduced. The replay checks the full
+read sequence for 1–16 simulated CPUs, including a partial final group,
+and validates retry versus stop at an untrusted head. The actual BPF
+must still pass verifier and attach on both Linux runner architectures.

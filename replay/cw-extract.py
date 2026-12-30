@@ -105,8 +105,8 @@ MUTANTS = {
     # waiting in a busy CPU's preferred DSQ is not seen from another CPU
     # (layer 2: CK_REMOTE)
     "skip-remote-pref": (
-        "\t\tif (i != (u32)cpu &&\n\t\t    fold_head(PREFERRED_DSQ(i)",
-        "\t\tif (false && i != (u32)cpu &&\n\t\t    fold_head(PREFERRED_DSQ(i)"),
+        "if (i != (u32)cpu &&\n",
+        "if (false && i != (u32)cpu &&\n"),
 }
 
 

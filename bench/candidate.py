@@ -169,6 +169,32 @@ static __always_inline void progress_raise(s32 cpu, u64 e)
                    '\t\t\tprogress_raise_state(st, e);')
 
 
+def blockwalk(src):
+    src = replace(src, '''	bool last = sc->last, whole = true;
+	u32 i;''', '''	bool last = sc->last, whole = true;
+	u32 block, i, j;''')
+    return replace(src, '''	bpf_for(i, 0, cpus) {
+		if (i != (u32)cpu &&
+		    fold_head(PREFERRED_DSQ(i), cpu, &best, &raw, &at, last,
+			      &whole))
+			goto out;
+	}''', '''	/* Each outer iteration visits up to four consecutive CPU IDs. */
+	bpf_for(block, 0, cpus / 4 + (cpus % 4 != 0)) {
+#ifdef __clang__
+		#pragma clang loop unroll(disable)
+#endif
+		for (j = 0; j < 4; j++) {
+			i = block * 4 + j;
+			if (i >= cpus)
+				break;
+			if (i != (u32)cpu &&
+			    fold_head(PREFERRED_DSQ(i), cpu, &best, &raw, &at,
+				      last, &whole))
+				goto out;
+		}
+	}''')
+
+
 def prefwalk(src):
     # The current CPU was already read before this loop.
     src = replace(src, 'bpf_for(i, 0, cpus) {\n\t\tif (i != (u32)cpu &&\n'
@@ -359,7 +385,7 @@ out:
 }''')
 
 variants = {
-    'foundarg': foundarg, 'stackkey': stackkey, 'shiftarg': shiftarg, 'chargearg': chargearg,
+    'foundarg': foundarg, 'stackkey': stackkey, 'shiftarg': shiftarg, 'chargearg': chargearg, 'blockwalk': blockwalk,
     'snapshot': snapshot, 'prefwalk': prefwalk, 'wordloop': wordloop,
     'splitwalk': splitwalk, 'departed': departed, 'move': local_move, 'scan': scan,
     'progress': progress, 'owner': owner,

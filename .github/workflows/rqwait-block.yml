@@ -1,0 +1,16 @@
+name: Visit four preferred queues per numeric iterator step
+on:
+  push:
+    branches: ['bench/lertick-fcost-1230']
+    paths: ['.github/workflows/rqwait-block.yml']
+permissions:
+  contents: read
+jobs:
+  native:
+    uses: ./.github/workflows/repeat.yml
+    with:
+      trials: '["blockwalk"]'
+  guest:
+    uses: ./.github/workflows/repeat-guest.yml
+    with:
+      trials: '["blockwalk"]'

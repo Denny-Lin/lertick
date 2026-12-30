@@ -94,6 +94,9 @@ static struct found_key host_found;
 static u32 host_found_lookups;
 static u32 host_state_lookups;
 static bool host_no_state;
+static bool host_log_heads;
+static int host_head_count;
+static u64 host_heads[SIM_CPUS + 3];
 static u32 select_mode = LERTICK_SELECT_LEARN;
 static u64 slice_ns = Q;
 static u32 found_vtime;
@@ -238,6 +241,11 @@ static bool host_take(struct task_struct *p, u64 target)
 u64 earliest_allowed(u64 dsq, s32 cpu, u64 *at)
 {
 	struct task_struct *p = dsq_head(dsq);
+
+	if (host_log_heads) {
+		CHECK(host_head_count < SIM_CPUS + 3);
+		host_heads[host_head_count++] = dsq;
+	}
 
 	if (!p)
 		return 0;
@@ -490,6 +498,8 @@ static void reset(u32 n)
 	host_alone = host_errors = host_kicks = host_found_lookups = 0;
 	host_state_lookups = 0;
 	host_no_state = false;
+	host_log_heads = false;
+	host_head_count = 0;
 	host_gets = host_puts = 0;
 	host_current	= NULL;
 	host_this	= 0;

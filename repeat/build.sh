@@ -62,6 +62,26 @@ for tag in base "$arm"; do
       grep -Fx 'charge lookup count: 3, expected 1' result/charge-state-fault.err
     fi
   fi
+  if [ "$arm" = blockwalk ]; then
+    cc -std=gnu11 -O2 -I"replay-$tag/clean" replay/preferred-order.c -o preferred-order
+    ./preferred-order
+    if [ "$tag" = blockwalk ]; then
+      cp -r "replay-$tag/clean" preferred-order-fault-headers
+      python3 - <<'PYTHON'
+from pathlib import Path
+p = Path("preferred-order-fault-headers/cw-logic.h")
+s = p.read_text()
+original = "if (i >= cpus)"
+assert s.count(original) == 1
+p.write_text(s.replace(original, "if (i + 1 >= cpus)"))
+PYTHON
+      cc -std=gnu11 -O2 -Ipreferred-order-fault-headers replay/preferred-order.c -o preferred-order-fault
+      rc=0
+      ./preferred-order-fault 2>result/preferred-order-fault.err || rc=$?
+      test "$rc" = 48
+      grep -Fx 'preferred read order mismatch at width 3' result/preferred-order-fault.err
+    fi
+  fi
   if [ "$arm" = departed ]; then
     sed -n '/^__noinline bool move_found(/,/^}/p' "$src" > move.h
     trial=0
