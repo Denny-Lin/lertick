@@ -11,7 +11,7 @@ export KBUILD_BUILD_TIMESTAMP='2026-12-30T00:00:00Z'
 make -C linux-lab O="$out" x86_64_defconfig
 cfg="$out/.config"
 linux-lab/scripts/config --file "$cfg" \
-  -d LOCALVERSION_AUTO -d MODULES -d DRM -d SND -d MEDIA_SUPPORT \
+  -d LOCALVERSION_AUTO -e MODULES -d DRM -d SND -d MEDIA_SUPPORT \
   -d USB_SUPPORT -d NETDEVICES -d ATA -d SCSI \
   -d DEBUG_INFO_NONE -d DEBUG_INFO_SPLIT -d DEBUG_INFO_REDUCED \
   -e DEBUG_INFO_DWARF_TOOLCHAIN_DEFAULT -e DEBUG_INFO_BTF \
@@ -30,17 +30,13 @@ cp "$cfg" kernel-evidence/config
     pahole --version
 } | tee kernel-evidence/toolchain
 bad=0
-for c in KVM_GUEST PARAVIRT_SPINLOCKS SCHED_CLASS_EXT BPF_SYSCALL BPF_JIT DEBUG_INFO_BTF CGROUP_BPF \
-    BPF_EVENTS DYNAMIC_FTRACE DEVTMPFS TMPFS RD_GZIP SYSVIPC UNIX SERIAL_8250_CONSOLE; do
+for c in MODULES KVM_GUEST PARAVIRT_SPINLOCKS SCHED_CLASS_EXT BPF_SYSCALL BPF_JIT DEBUG_INFO_BTF CGROUP_BPF \
+    BPF_EVENTS DYNAMIC_FTRACE_WITH_DIRECT_CALLS DEVTMPFS TMPFS RD_GZIP SYSVIPC UNIX SERIAL_8250_CONSOLE; do
     if ! grep -qx "CONFIG_$c=y" "$cfg"; then
         echo "missing CONFIG_$c=y" >&2
         bad=1
     fi
 done
-if ! grep -qx '# CONFIG_MODULES is not set' "$cfg"; then
-    echo "CONFIG_MODULES must be disabled" >&2
-    bad=1
-fi
 test "$bad" = 0
 cp "$cfg" kernel-images/config
 # kernelrelease does not refresh auto.conf. Prepare it from the final .config.
