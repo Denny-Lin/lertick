@@ -64,6 +64,11 @@ jobs:
             if [ "$tag" = owner ]; then owner=1; fi
             cc -std=gnu11 -O2 -DOWNER=$owner -I. -I"replay-$tag/clean" replay/heads.c -o heads
             ./heads
+            if [ "$tag" = snapshot ]; then
+              sed -n '/^__noinline bool move_found(/,/^}/p' "$src" > snapshot.h
+              cc -std=gnu11 -O2 -I. -I"replay-$tag/clean" replay/snapshot.c -o snapshot
+              ./snapshot
+            fi
             cp long-"$tag"/clean.out "result/$tag-long.txt"
             (cd scx && cargo fmt --check -p scx_lertick && cargo build --release --locked -p scx_lertick && cargo test --release --locked -p scx_lertick)
             cp scx/target/release/scx_lertick bin/"$tag"/

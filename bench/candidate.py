@@ -109,7 +109,59 @@ def owner(src):
 		p = scx_bpf_dsq_peek(dsq);
 		if (!p) {''')
 
-variants = {'move': local_move, 'scan': scan, 'progress': progress, 'owner': owner}
+def snapshot(src):
+    # A peek cannot authorize the move. Keep an iterator and the kernel's cutoff.
+    a = src.index('__noinline bool move_found(')
+    b = src.index('\n}', a)+2
+    return replace(src, src[a:b], '''__noinline bool move_found(u64 dsq, s32 cpu, u64 vtime)
+{
+	struct bpf_iter_scx_dsq it;
+	struct task_struct *p = NULL;
+	struct scx_dispatch_q *q;
+	u32 seq = 0;
+	bool moved = false;
+
+	if (bpf_ksym_exists(scx_bpf_dsq_peek) &&
+	    LINUX_KERNEL_VERSION >= KERNEL_VERSION(7, 0, 0)) {
+		p = scx_bpf_dsq_peek(dsq);
+		if (p) {
+			seq = READ_ONCE(p->scx.dsq_seq);
+			q = p->scx.dsq;
+			if (!q || q->id != dsq)
+				p = NULL;
+			read_barrier();
+		}
+	}
+	if (bpf_iter_scx_dsq_new(&it, dsq, 0))
+		goto out;
+	/*
+	 * A changed or requeued head needs the original locked iterator.
+	 * A move still checks the iterator's cutoff and membership in the
+	 * kernel. Never retry with a different task after a rejected move.
+	 */
+	if (p) {
+		q = p->scx.dsq;
+		if (!q || q->id != dsq || READ_ONCE(q->first_task) != p)
+			p = NULL;
+		else {
+			read_barrier();
+			if (READ_ONCE(p->scx.dsq_seq) != seq)
+				p = NULL;
+		}
+	}
+	if (!p)
+		p = bpf_iter_scx_dsq_next(&it);
+	if (p && !time_after(p->scx.dsq_vtime, vtime) &&
+	    bpf_cpumask_test_cpu(cpu, p->cpus_ptr) &&
+	    (!p->migration_disabled || scx_bpf_task_cpu(p) == cpu))
+		moved = scx_bpf_dsq_move(&it, p,
+					 SCX_DSQ_LOCAL_ON | (u32)cpu, 0);
+out:
+	bpf_iter_scx_dsq_destroy(&it);
+	return moved;
+}''')
+
+variants = {'snapshot': snapshot, 'move': local_move, 'scan': scan, 'progress': progress, 'owner': owner}
 base = Path('base.c').read_bytes()
 if hashlib.sha256(base).hexdigest() != 'de552c3acc8bf143c64eebe98b71598ea794560786c3b19c4d5178fdd299f890':
     raise ValueError('source mismatch')

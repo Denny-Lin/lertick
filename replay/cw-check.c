@@ -59,7 +59,7 @@ struct task_struct {
 	struct {
 		struct scx_dispatch_q *dsq;
 		u64 flags, dsq_vtime, slice, runnable_at;
-		u32 weight;
+		u32 weight, dsq_seq;
 		s32 selected_cpu;
 	} scx;
 	struct { u64 sum_exec_runtime; } se;
