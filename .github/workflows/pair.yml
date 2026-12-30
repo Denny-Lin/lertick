@@ -57,6 +57,8 @@ jobs:
             cp "$tag.c" "$src"
             bash replay/run.sh "replay-$tag"
             bash replay/long.sh "$tag"
+            cc -std=gnu11 -O2 -I"replay-$tag/clean" replay/members.c -o members
+            ./members
             cp long-"$tag"/clean.out "result/$tag-long.txt"
             (cd scx && cargo fmt --check -p scx_lertick && cargo build --release --locked -p scx_lertick && cargo test --release --locked -p scx_lertick)
             cp scx/target/release/scx_lertick bin/"$tag"/

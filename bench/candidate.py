@@ -56,7 +56,46 @@ def scan(src):
     return replace(src, 'bpf_for(i, 0, LIST_WORDS) {',
                    'for (i = 0; i < LIST_WORDS; i++) {')
 
-variants = {'move': local_move, 'scan': scan}
+def progress(src):
+    # Reuse the existing padding. Leave the generic walk unchanged for larger masks.
+    src = replace(src, 'u32\t\t\t   pad;', 'u32\t\t\t   members;')
+    src = replace(src, 'bpf_cpumask_copy(m, p->cpus_ptr);',
+                  'bpf_cpumask_copy(m, p->cpus_ptr);\n\ts->members = (u32)p->cpus_ptr->bits[0];')
+    a = src.index('__noinline u64 list_progress(')
+    b = src.index('\n}',a)+2
+    old = src[a:b]
+    new = old.replace('u32 c, n =', 'u32 i, c, n =').replace('u64 r = 0, v;',
+                        'u64 r = 0, v, members = 0;\n\tbool sparse;')
+    new = new.replace('bpf_for(c, 0, n) {', '''/*
+	 * Use only the immutable membership of a fully published list.
+	 * Keep the visibility check and live progress/shift reads in
+	 * ascending CPU order. The mask is never truncated for a walk.
+	 */
+	if (n <= 32 && list && list < LIST_ALL) {
+		struct list_slot *s = bpf_map_lookup_elem(&list_slots, &list);
+
+		if (s && READ_ONCE(s->state) == SLOT_LIVE) {
+			read_barrier();
+			members = READ_ONCE(s->members);
+		}
+	}
+	sparse = members != 0;
+	bpf_for(i, 0, n) {
+		if (sparse) {
+			u64 low;
+
+			if (!members)
+				break;
+			low = members & -members;
+
+			members ^= low;
+			c = bit_index(low);
+		} else {
+			c = i;
+		}''')
+    return replace(src, old, new)
+
+variants = {'move': local_move, 'scan': scan, 'progress': progress}
 base = Path('base.c').read_bytes()
 if hashlib.sha256(base).hexdigest() != 'de552c3acc8bf143c64eebe98b71598ea794560786c3b19c4d5178fdd299f890':
     raise ValueError('source mismatch')
