@@ -59,6 +59,11 @@ jobs:
             bash replay/long.sh "$tag"
             cc -std=gnu11 -O2 -I"replay-$tag/clean" replay/members.c -o members
             ./members
+            sed -n '/^static __always_inline bool head_key(/,/^}/p; /^__noinline u64 earliest_allowed(/,/^}/p' "$src" > head.h
+            owner=0
+            if [ "$tag" = owner ]; then owner=1; fi
+            cc -std=gnu11 -O2 -DOWNER=$owner -I. -I"replay-$tag/clean" replay/heads.c -o heads
+            ./heads
             cp long-"$tag"/clean.out "result/$tag-long.txt"
             (cd scx && cargo fmt --check -p scx_lertick && cargo build --release --locked -p scx_lertick && cargo test --release --locked -p scx_lertick)
             cp scx/target/release/scx_lertick bin/"$tag"/

@@ -95,7 +95,21 @@ def progress(src):
 		}''')
     return replace(src, old, new)
 
-variants = {'move': local_move, 'scan': scan, 'progress': progress}
+def owner(src):
+    # No remote or fallback list is read as empty on the count alone.
+    return replace(src, '\t\tp = scx_bpf_dsq_peek(dsq);\n\t\tif (!p) {', '''		/*
+		 * Only this rq enqueues to its own preferred DSQ, under
+		 * the lock held by dispatch. An error or a positive count
+		 * keeps the original peek, recheck, and iterator fallback.
+		 */
+		if (dsq == PREFERRED_DSQ(cpu) &&
+		    (u32)cpu == bpf_get_smp_processor_id() &&
+		    !scx_bpf_dsq_nr_queued(dsq))
+			return 0;
+		p = scx_bpf_dsq_peek(dsq);
+		if (!p) {''')
+
+variants = {'move': local_move, 'scan': scan, 'progress': progress, 'owner': owner}
 base = Path('base.c').read_bytes()
 if hashlib.sha256(base).hexdigest() != 'de552c3acc8bf143c64eebe98b71598ea794560786c3b19c4d5178fdd299f890':
     raise ValueError('source mismatch')
