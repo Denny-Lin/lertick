@@ -126,3 +126,12 @@ Check equal keys, earlier jiffy, early stop and last retry. A mutation
 rotates IDs inside complete blocks and must fail the order check even
 when it would visit the same set of IDs. The real guest service suite still covers
 1–8 allowed CPUs.
+
+## Replicate the combined lookup result in larger guests
+
+The first mapreuse guest shows +1.48% TPS in 10/12 pairs and lower
+CPU/transaction and both tails. Its largest F/F is 2.36%, and the
+faster arm also has less steal in 10/12 pairs. Treat this as a noisy
+lead. Use two new guest allocations and the same three-run replication,
+noise, latency, CPU and service criteria as for blockcall. No threshold
+changes and no existing arm changes are required to run the repeat.
