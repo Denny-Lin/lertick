@@ -43,23 +43,23 @@ jobs:
           sudo apt-get install -y --no-install-recommends clang-20 llvm-20 libclang-20-dev libelf-dev libbpf-dev libzstd-dev libcap-ng-dev pkg-config protobuf-compiler postgresql-18 postgresql-client-18 qemu-system-x86 busybox-static cpio
           cc -Wall -Wextra -Werror -O2 bench/snap.c -lbpf -o snap
           python3 -m py_compile bench/*.py
-      - name: Build the base and three independent variants
+      - name: Build F and the stable-head move trial
         run: |
           set -euo pipefail
           src=scx/scheds/experimental/scx_lertick/src/bpf/main.bpf.c
           cp "$src" base.c
           echo 'de552c3acc8bf143c64eebe98b71598ea794560786c3b19c4d5178fdd299f890  base.c' | sha256sum -c -
-          python3 bench/candidate.py move progress owner
-          for tag in base move progress owner; do
+          python3 bench/candidate.py snapshot
+          for tag in base snapshot; do
             mkdir -p bin/"$tag"
             cp "$tag.c" "$src"
             (cd scx && cargo build --release --locked -p scx_lertick)
             cp scx/target/release/scx_lertick bin/"$tag"/
             sha256sum "$tag.c" bin/"$tag"/scx_lertick | tee -a result/hashes
           done
-          test "$(sha256sum bin/*/* | cut -c1-64 | sort -u | wc -l)" = 4
+          test "$(sha256sum bin/*/* | cut -c1-64 | sort -u | wc -l)" = 2
       - name: Opposite orders on the same host
-        run: bash pin8/kvm.sh base move progress owner E
+        run: bash pin8/kvm.sh base snapshot E
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -3,6 +3,7 @@ export PATH=/bin HOME=/root
 /bin/busybox --install -s /bin
 finish() {
     echo "GUEST-EXIT $1"
+    sleep 1
     poweroff -f
 }
 trap 'finish $?' EXIT
@@ -44,7 +45,21 @@ pg() {
 pg -i -s 10 -q
 pg -S -s 10 -c 16 -j 4 -T 4
 i=0
-for tag in E base base base move progress base base owner move base base progress owner base base owner progress base base move owner base base progress move base E; do
+case "$(cat /cases)" in
+    'base move progress owner E')
+        order='E base base base move progress base base owner move base base progress owner base base owner progress base base move owner base base progress move base E'
+        expected=28 ;;
+    'base snapshot E')
+        # Within each block, A/A followed by four balanced F/snapshot pairs.
+        order='E
+            base base base snapshot snapshot base snapshot base base snapshot
+            base base snapshot base base snapshot base snapshot snapshot base
+            base base base snapshot snapshot base base snapshot snapshot base
+            E'
+        expected=32 ;;
+    *) exit 2 ;;
+esac
+for tag in $order; do
     grep -qx disabled "$s/state"
     seq0=$(cat "$s/enable_seq")
     if test "$tag" != E; then
@@ -93,6 +108,6 @@ for tag in E base base base move progress base base owner move base base progres
     grep -qx disabled "$s/state"
     echo "DONE $tag"
 done
-test "$i" = 28
+test "$i" = "$expected"
 aspg pg_ctl -D data -m fast -w stop
 echo SHARE-FINISHED
