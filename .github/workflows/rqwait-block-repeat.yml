@@ -1,0 +1,17 @@
+name: Repeat preferred-queue block timing on fresh eight-vCPU guests
+on:
+  push:
+    branches: ['bench/lertick-fcost-1230']
+    paths: ['.github/workflows/rqwait-block-repeat.yml']
+permissions:
+  contents: read
+jobs:
+  replica:
+    strategy:
+      fail-fast: false
+      matrix:
+        replica: [1, 2]
+    uses: ./.github/workflows/repeat-guest.yml
+    with:
+      trials: '["blockcall"]'
+      artifact-suffix: -${{ matrix.replica }}

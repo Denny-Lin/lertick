@@ -5,6 +5,9 @@ on:
       trials:
         type: string
         required: true
+      artifact-suffix:
+        type: string
+        default: ''
 permissions:
   contents: read
 jobs:
@@ -68,7 +71,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: guest-${{ matrix.arm }}
+          name: guest-${{ matrix.arm }}${{ inputs.artifact-suffix }}
           path: |
             result
             share-check/result

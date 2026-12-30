@@ -106,3 +106,16 @@ from stackkey, shiftarg and chargearg together exceed the same baseline
 variation. Run all fixtures on both arms and require baseline with
 optimized counts to fail. Preferred order and the original move path stay
 outside this trial. The kernel experiments use their own unmodified F.
+
+## Replicate the preferred-queue signal in larger guests
+
+The initial eight-vCPU blockcall result was +1.42% in 9 of 12 adjacent
+PG pairs, with a largest absolute F/F of 0.69%. CPU cost and both tails
+fell. Native four-CPU allocations were inconclusive and pooled tails
+rose there. Run two more independently allocated eight-vCPU guests at
+the same 4-of-8 mask under the existing balanced plan. Require all
+three guest medians to improve, at least 27 of 36 faster pairs and a
+pooled increase above the largest absolute F/F observed on those
+three hosts. Keep the pooled CPU cost and both tail percentiles from
+increasing, and inspect steal. Require complete worker service with no repeatable worse share or gap at any
+mask width. A guest signal does not alter the native result.
