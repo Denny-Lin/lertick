@@ -1,0 +1,98 @@
+#!/bin/busybox sh
+export PATH=/bin HOME=/root
+/bin/busybox --install -s /bin
+finish() {
+    echo "GUEST-EXIT $1"
+    poweroff -f
+}
+trap 'finish $?' EXIT
+set -eu
+set -x
+mount -t devtmpfs devtmpfs /dev
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t tmpfs tmpfs /run
+mount -t tmpfs tmpfs /tmp
+mkdir -p /dev/shm
+mount -t tmpfs tmpfs /dev/shm
+chmod 1777 /dev/shm /tmp
+mount -t bpf bpf /sys/fs/bpf
+mount -t cgroup2 cgroup2 /sys/fs/cgroup
+mount -t tracefs tracefs /sys/kernel/tracing
+ln -s /run /var/run
+ln -s /proc/self/fd /dev/fd
+cd /tmp
+s=/sys/kernel/sched_ext
+uname -mr
+test "$(cat /sys/devices/system/cpu/online)" = 0-7
+test -r /sys/kernel/btf/vmlinux
+grep '^flags' /proc/cpuinfo | head -1 | grep -q 'hypervisor'
+set +x
+export PATH=/usr/lib/postgresql/18/bin:/usr/bin:/bin LC_ALL=C HOME=/tmp/pg USER=lab
+mkdir pg
+chown 1000:1000 pg
+cd pg
+aspg() {
+    taskset 0xf /usr/bin/setpriv --reuid=1000 --regid=1000 --clear-groups "$@"
+}
+aspg initdb --no-sync --no-locale -A trust -D data
+aspg pg_ctl -D data -l serverlog -o '-k /tmp/pg -c listen_addresses= -c jit=off' -w start || { cat serverlog; exit 2; }
+grep -E 'Cpus_allowed_list:[[:space:]]+0-3$' /proc/"$(head -1 data/postmaster.pid)"/status
+pg() {
+    aspg pgbench -h /tmp/pg "$@" postgres
+}
+pg -i -s 10 -q
+pg -S -s 10 -c 16 -j 4 -T 4
+i=0
+for tag in E base base base move progress base base owner move base base progress owner base base owner progress base base move owner base base progress move base E; do
+    grep -qx disabled "$s/state"
+    seq0=$(cat "$s/enable_seq")
+    if test "$tag" != E; then
+        /arms/"$tag"/scx_lertick --verbose >loader 2>&1 &
+        pid=$!
+        for try in $(seq 1 100); do
+            if grep -qx enabled "$s/state"; then break; fi
+            kill -0 "$pid" || { tail -70 loader; exit 1; }
+            sleep 0.1
+        done
+        grep -qx enabled "$s/state" || { tail -70 loader; exit 1; }
+        test "$(cat "$s/enable_seq")" -eq $((seq0+1))
+    fi
+    i=$((i+1))
+    echo "MEASURE $i $tag"
+    pg -n -S -s 10 -c 16 -j 4 -T 2 > warm
+    if test "$tag" != E; then snap > start; fi
+    head -1 /proc/stat > stat0
+    pg -n -S -s 10 -c 16 -j 4 -T 6 -l --sampling-rate=0.10 --log-prefix="lat-$i" > summary
+    head -1 /proc/stat > stat1
+    if test "$tag" != E; then
+        snap > end
+        cat start end
+    fi
+    cat stat0 stat1 summary
+    # Compute quantiles after the measured interval. Samples stay in the guest.
+    awk 'NF >= 6 && $3 ~ /^[0-9]+$/ {print $3; next} {bad=1} END {exit bad+0}' lat-"$i".* > durations
+    sort -n durations > sorted
+    n=$(wc -l < sorted)
+    test "$n" -ge 1000
+    awk -v n="$n" 'NR==int((99*n+99)/100) {a=$1}
+        NR==int((999*n+999)/1000) {b=$1}
+        END {if (n!=NR || a<=0 || b<a) exit 1; print "LATENCY", n, a, b}' sorted
+    grep -q 'number of failed transactions: 0 (' summary
+    if test "$tag" != E; then
+        grep -qx enabled "$s/state"
+        cat "$s/root/events"
+        test "$(cat "$s/enable_seq")" -eq $((seq0+1))
+        kill -INT "$pid"
+        wait "$pid" || { tail -70 loader; exit 3; }
+        tail -6 loader
+        grep -q 'EXIT: unregistered from user space' loader
+    else
+        test "$(cat "$s/enable_seq")" = "$seq0"
+    fi
+    grep -qx disabled "$s/state"
+    echo "DONE $tag"
+done
+test "$i" = 28
+aspg pg_ctl -D data -m fast -w stop
+echo SHARE-FINISHED
