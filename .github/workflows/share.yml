@@ -1,0 +1,60 @@
+name: F share on 8 virtual CPUs
+on:
+  push:
+    branches: ['bench/lertick-fcost-1230']
+    paths: ['.github/workflows/share.yml', 'guest/**']
+permissions:
+  contents: read
+jobs:
+  measure:
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [ubuntu-26.04]
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 17
+    env:
+      BPF_CLANG: clang-20
+      CARGO_INCREMENTAL: 0
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: Denny-Lin/scx
+          ref: 0bf0da8aae16474053fe8e782303be1a683be26a
+          path: scx
+          persist-credentials: false
+      - name: Source and tooling
+        run: |
+          set -euo pipefail
+          test "$(git -C scx rev-parse HEAD)" = 0bf0da8aae16474053fe8e782303be1a683be26a
+          destination=scx/scheds/experimental/scx_lertick
+          diff -ru src "$destination/src"
+          for f in Cargo.toml build.rs LICENSE; do cmp "$f" "$destination/$f"; done
+          cp -R src "$destination/"
+          cp Cargo.toml build.rs LICENSE "$destination/"
+          mkdir result
+          uname -mr | tee result/kernel
+          grep -x disabled /sys/kernel/sched_ext/state
+          cat /sys/devices/system/cpu/{possible,online}
+          sudo apt-get -o Acquire::Retries=3 update -qq
+          sudo apt-get install -y --no-install-recommends clang-20 llvm-20 libclang-20-dev libelf-dev libbpf-dev libzstd-dev libcap-ng-dev pkg-config protobuf-compiler qemu-system-x86 busybox-static cpio
+      - name: Build the exact scheduler for the guest
+        run: |
+          set -euo pipefail
+          src=scx/scheds/experimental/scx_lertick/src/bpf/main.bpf.c
+          echo "de552c3acc8bf143c64eebe98b71598ea794560786c3b19c4d5178fdd299f890  $src" | sha256sum -c -
+          mkdir -p bin/base
+          (cd scx && cargo build --release --locked -p scx_lertick)
+          cp scx/target/release/scx_lertick bin/base/
+          sha256sum "$src" bin/base/scx_lertick | tee result/hashes
+      - name: Same guest, 1-8 allowed CPUs, native and F
+        run: bash guest/kvm.sh base E
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: share8
+          path: result
+          retention-days: 30
