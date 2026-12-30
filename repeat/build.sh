@@ -106,6 +106,16 @@ PYTHON
   fi
   cp long-"$tag"/clean.out "result/$tag-long.txt"
   (cd scx && cargo fmt --check -p scx_lertick && cargo build --release --locked -p scx_lertick && cargo test --release --locked -p scx_lertick)
+  if [ "$arm" = barrierreg ]; then
+    mapfile -t objects < <(find scx/target/release/build -path '*/scx_lertick-*/out/bpf.bpf.o' -type f)
+    test "${#objects[@]}" -eq 1
+    llvm-objcopy-20 --dump-section ".text=result/$tag.text" "${objects[0]}" "$tag.copy.o"
+    llvm-objdump-20 -d --section=.text "${objects[0]}" > "result/$tag.dis"
+    if [ "$tag" = barrierreg ]; then
+      python3 rqwait/check-barrier.py result/base.text result/barrierreg.text
+      python3 rqwait/check-barrier.py result/base.text result/barrierreg.text --mutate
+    fi
+  fi
   cp scx/target/release/scx_lertick bin/"$tag"/
   sha256sum "$tag.c" bin/"$tag"/scx_lertick | tee -a result/hashes
 done

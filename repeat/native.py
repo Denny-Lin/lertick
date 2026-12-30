@@ -5,7 +5,7 @@ import os
 from run import check, get, measure, postgres
 
 trial, repetition = sys.argv[1:]
-check(trial in ('snapshot', 'prefwalk', 'wordloop', 'splitwalk', 'departed', 'foundarg', 'stackkey', 'shiftarg', 'chargearg', 'blockwalk', 'blockcall') and repetition in ('1', '2'),
+check(trial in ('snapshot', 'prefwalk', 'wordloop', 'splitwalk', 'departed', 'foundarg', 'stackkey', 'shiftarg', 'chargearg', 'blockwalk', 'blockcall', 'barrierreg') and repetition in ('1', '2'),
       'invalid experiment')
 check(os.sched_getaffinity(0) == set(range(4)), '4 vCPU required')
 print('RUNNER', trial, repetition, os.uname().machine, os.uname().release)

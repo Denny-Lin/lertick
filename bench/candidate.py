@@ -252,6 +252,15 @@ out:
 }''')
 
 
+def barrierreg(src):
+    return replace(src, '''		volatile u64 v = 0;
+
+		v = __sync_fetch_and_or(&v, 0);''', '''		volatile u64 v = 0;
+		u64 old = __sync_fetch_and_or(&v, 0);
+
+		barrier_var(old);''')
+
+
 def prefwalk(src):
     # The current CPU was already read before this loop.
     src = replace(src, 'bpf_for(i, 0, cpus) {\n\t\tif (i != (u32)cpu &&\n'
@@ -442,7 +451,7 @@ out:
 }''')
 
 variants = {
-    'foundarg': foundarg, 'stackkey': stackkey, 'shiftarg': shiftarg, 'chargearg': chargearg, 'blockwalk': blockwalk, 'blockcall': blockcall,
+    'foundarg': foundarg, 'stackkey': stackkey, 'shiftarg': shiftarg, 'chargearg': chargearg, 'blockwalk': blockwalk, 'blockcall': blockcall, 'barrierreg': barrierreg,
     'snapshot': snapshot, 'prefwalk': prefwalk, 'wordloop': wordloop,
     'splitwalk': splitwalk, 'departed': departed, 'move': local_move, 'scan': scan,
     'progress': progress, 'owner': owner,

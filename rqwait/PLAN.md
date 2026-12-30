@@ -76,3 +76,21 @@ in a separately verified BPF subprogram with initialized shared scan
 state. It keeps the same order and live field operations. A nonzero
 shift fixture verifies that an incomplete last scan retains its old
 shift, while the complete scan raises it before comparing the head.
+
+## Keep the ARM read barrier's result in a register
+
+Barrierreg replaces the volatile write-back after the fetched OR
+with a compiler register-use marker. It still initializes the same
+stack slot and performs a fetching, ordered OR at each barrier. x86's
+compiler barrier stays as before. Require the real BPF objects to keep
+the original count and types of atomic OR opcodes, and confirm that
+removing a fetch bit fails the comparison. Use the same real loader,
+paired performance and service tests. Inspect the disassembly to check
+whether the write-back actually disappeared on the tested toolchain.
+
+The performance target for this variable is ARM. At a given mask width,
+both ARM runner medians must improve, the pooled median must exceed the
+largest absolute F/F control, and at least six of eight pairs must be
+faster. Pooled CPU per transaction and p99/p99.9 must not increase. Use
+x86-64 to check for regressions, with the same A/A windows. Confirm any
+ARM win on two additional ARM runners before proposing it.
