@@ -105,18 +105,32 @@ PYTHON
     ./snapshot
   fi
   cp long-"$tag"/clean.out "result/$tag-long.txt"
-  (cd scx && cargo fmt --check -p scx_lertick && cargo build --release --locked -p scx_lertick && cargo test --release --locked -p scx_lertick)
+  (cd scx && cargo fmt --check -p scx_lertick)
   if [ "$arm" = barrierreg ]; then
-    mapfile -t objects < <(find scx/target/release/build -path '*/scx_lertick-*/out/bpf.bpf.o' -type f)
-    test "${#objects[@]}" -eq 1
-    llvm-objcopy-20 --dump-section ".text=result/$tag.text" "${objects[0]}" "$tag.copy.o"
-    llvm-objdump-20 -d --section=.text "${objects[0]}" > "result/$tag.dis"
+    cargo_log="result/$tag.cargo.jsonl"
+    if ! (cd scx && cargo build --release --locked -p scx_lertick \
+        --message-format=json-render-diagnostics) > "$cargo_log"; then
+      tail -20 "$cargo_log"
+      exit 1
+    fi
+    obj=$(python3 rqwait/bpf-object.py "$cargo_log" scx/target/release/scx_lertick)
+    printf '%s\n' "$obj" > "result/$tag.bpf-path"
+    checked=$(sha256sum scx/target/release/scx_lertick)
+    sha256sum "$obj" > "result/$tag.bpf-sha256"
+    llvm-objcopy-20 --dump-section ".text=result/$tag.text" "$obj" "$tag.copy.o"
+    llvm-objdump-20 -d --section=.text "$obj" > "result/$tag.dis"
     if [ "$tag" = barrierreg ]; then
       python3 rqwait/check-barrier.py result/base.text result/barrierreg.text
       python3 rqwait/check-barrier.py result/base.text result/barrierreg.text --mutate
     fi
+  else
+    (cd scx && cargo build --release --locked -p scx_lertick)
   fi
+  (cd scx && cargo test --release --locked -p scx_lertick)
   cp scx/target/release/scx_lertick bin/"$tag"/
+  if [ "$arm" = barrierreg ]; then
+    printf '%s  %s\n' "${checked%% *}" "bin/$tag/scx_lertick" | sha256sum -c -
+  fi
   sha256sum "$tag.c" bin/"$tag"/scx_lertick | tee -a result/hashes
 done
 cmp result/base-long.txt "result/$arm-long.txt"

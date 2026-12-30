@@ -2,7 +2,7 @@ name: Keep the ordered BPF atomic result in a register
 on:
   push:
     branches: ['bench/lertick-fcost-1230']
-    paths: ['.github/workflows/rqwait-barrier.yml']
+    paths: ['.github/workflows/rqwait-barrier.yml', 'rqwait/bpf-object.py']
 permissions:
   contents: read
 jobs:
