@@ -13,11 +13,11 @@ An experimental Linux scheduler built on [sched_ext](https://github.com/sched-ex
   context switches. The same binary offers two fixed choices for
   comparison.
 
-| Mode | Eligible synchronous wakeup |
-| --- | --- |
-| `learn` (default) | Learns whether to try an idle CPU first. |
-| `current` (fixed) | Suggests the CPU handling the wakeup. |
-| `idle` (fixed) | Tries an idle CPU first, then falls back to the CPU handling the wakeup. |
+| Mode | Policy | Eligible synchronous wakeup |
+| --- | --- | --- |
+| `learn` | Learned, default | Learns whether to try an idle CPU first. |
+| `current` | Fixed | Suggests the CPU handling the wakeup. |
+| `idle` | Fixed | Tries an idle CPU first, then falls back to the CPU handling the wakeup. |
 
 See [scheduler design](docs/design.md) for eligibility, accounting and
 queue ordering.
