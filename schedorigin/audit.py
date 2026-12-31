@@ -80,7 +80,7 @@ def reduce_path(records, period, tx):
 
 def attribute(block, row, period):
     require(unique(block, r"^ORIGIN-WAKE-PERIOD (\d+)$") ==
-            str(period if row["arm"] == "F" else 1), "unexpected wake period")
+            str(1 if row["arm"] == "E" else period), "unexpected wake period")
     escaped0, before = snapshot(block, "BEFORE")
     escaped1, after = snapshot(block, "AFTER")
     require(escaped1 == escaped0 == 0, "observer changed CPU or IRQ context")
@@ -94,8 +94,8 @@ def attribute(block, row, period):
     wake_calls = prof["wake_move"]["calls"]
     remote_calls = sum(prof[k]["calls"] for k in CHANGES[1:])
     require(prof["wake_select"]["calls"] > 0, "observer saw no wake selection")
-    if row["arm"] == "F":
-        require(prof["dsq_kfunc"]["calls"] > 0, "observer saw no F moves")
+    if row["arm"] != "E":
+        require(prof["dsq_kfunc"]["calls"] > 0, "observer saw no loaded scheduler moves")
     require(wake_calls <= prof["wake_select"]["calls"], "wake-change count exceeds selection")
     if row["arm"] == "E":
         require(remote_calls == prof["dsq_kfunc"]["calls"] == 0, "sched_ext moves in EEVDF")
@@ -116,13 +116,21 @@ def check_clean(block):
     require(not re.search(r"^ORIGIN(?: |-)", block, re.M), "observer during clean run")
 
 
-def read_origin(serial, replica, digest):
+def check_trial_residual(row):
+    require(abs(row["unattributed"]) <= max(64, row["trace_changes"] * .001),
+            "migration residual too large for attribution")
+
+
+def read_origin(serial, replica, digest, trial=None):
     period = (127, 131)[replica - 1]
     boot, *blocks = re.split(r"^MEASURE ", serial, flags=re.M)
     require(unique(boot, r"^ORIGIN-PERIOD (\d+)$") == str(period), "observer configuration")
-    for row, block in zip(windows(serial, replica, digest), blocks, strict=True):
+    for row, block in zip(windows(serial, replica, digest, trial), blocks, strict=True):
         if row["phase"] == "counted":
-            yield attribute(block, row, period)
+            result = attribute(block, row, period)
+            if trial is not None:
+                check_trial_residual(result)
+            yield result
         else:
             check_clean(block)
 
@@ -142,7 +150,7 @@ def selftest():
     require(reduce_path((), 10, 10)["adjusted_us_tx"] == 0, "zero calls")
 
     def specimen(rate, populated=True, arm="F"):
-        rows = ["ORIGIN-WAKE-PERIOD " + ("127" if arm == "F" else "1")]
+        rows = ["ORIGIN-WAKE-PERIOD " + ("1" if arm == "E" else "127")]
         for edge in ("BEFORE", "AFTER"):
             rows += [f"ORIGIN {edge} CLOCK 1", f"ORIGIN {edge} ESCAPED 0"]
             for c in range(8):
@@ -168,6 +176,16 @@ def selftest():
     require(x["wake_changes"] == 254 and x["scx_changes"] == 127 and
             x["unattributed"] == 2 and x["wake_changes_tx"] == 2.54 and
             x["scx_changes_tx"] == 1.27, "independent migration partition")
+    trial = attribute(specimen(383, arm="P"), {**pg, "arm": "P"}, 127)
+    require(trial["scx_changes"] == 127 and trial["wake_changes"] == 254, "trial sampled as loaded")
+    check_trial_residual(trial)
+    mixed = attribute(specimen(500, arm="P"), {**pg, "arm": "P"}, 127)
+    try:
+        check_trial_residual(mixed)
+    except ValueError as caught:
+        require("residual too large" in str(caught), str(caught))
+    else:
+        raise ValueError("undetected large positive trial residual")
     rare_e = specimen(6, arm="E")
     e = attribute(rare_e, {**pg, "arm": "E"}, 127)
     require(e["wake_changes"] == e["wake_move_samples"] == 4 and
@@ -176,7 +194,7 @@ def selftest():
             ("F", specimen(383, populated=False), "no wake selection"),
             ("F", specimen(383).replace("AFTER CPU 2 dsq_kfunc 381 0 3 3 0 2700 600 2100 3 300",
                                         "AFTER CPU 2 dsq_kfunc 0 0 0 0 0 0 0 0 0 0"),
-             "no F moves"),
+             "no loaded scheduler moves"),
             ("F", specimen(372), "more observed changes"),
             ("F", specimen(383).replace("ORIGIN BEFORE CLOCK 1", "ORIGIN BEFORE CLOCK 0"),
              "no guest steal clock"),
@@ -219,11 +237,11 @@ def selftest():
 if __name__ == "__main__":
     if sys.argv[1:] == ["--selftest"]:
         selftest()
-    elif len(sys.argv) == 4:
-        rows = list(read_origin(Path(sys.argv[1]).read_text(), int(sys.argv[2]), sys.argv[3]))
+    elif len(sys.argv) in (4, 5):
+        rows = list(read_origin(Path(sys.argv[1]).read_text(), int(sys.argv[2]), *sys.argv[3:]))
         require(len(rows) == 8, "expected eight observed windows")
         writer = csv.DictWriter(sys.stdout, rows[0].keys(), delimiter="\t", lineterminator="\n")
         writer.writeheader()
         writer.writerows(rows)
     else:
-        sys.exit("usage: audit.py SERIAL_LOG REPLICA F_SHA256 | --selftest")
+        sys.exit("usage: audit.py SERIAL_LOG REPLICA F_SHA256 [P_SHA256] | --selftest")

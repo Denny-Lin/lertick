@@ -133,7 +133,7 @@ def trace_counts(text, phase, tx, outer0, outer1, pg_seconds, window_ns):
 
 def scheduler(text, tag, digest, seq, seen):
     start, active = map(int, unique(text, r"^LOAD-SEQ (\d+) (\d+)$"))
-    require(start == seq and active == start + (tag == "F"), "load sequence")
+    require(start == seq and active == start + (tag != "E"), "load sequence")
     if tag == "E":
         require(not re.search(r"^(?:BPF |EVENT |LIVE-BINARY |EXIT:)", text, re.M),
                 "BPF or loader record in EEVDF window")
@@ -184,8 +184,10 @@ def workload(phase, row):
             f"--log-prefix=lat-{row} postgres")
 
 
-def windows(serial, replica, digest):
+def windows(serial, replica, digest, trial=None):
     require(replica in (1, 2) and re.fullmatch(r"[a-f0-9]{64}", digest), "host provenance")
+    require(trial is None or (trial != digest and re.fullmatch(r"[a-f0-9]{64}", trial)),
+            "distinct trial binary")
     boot, *blocks = re.split(r"^MEASURE ", serial, flags=re.M)
     require(len(blocks) == 16, "expected 16 windows")
     hz = int(unique(boot, rf"^PROFILE {replica} 30 (\d+)$"))
@@ -193,6 +195,11 @@ def windows(serial, replica, digest):
     unique(boot, r"^(KERNEL 7\.0\.[^ ]+ x86_64)$")
     require(unique(boot, r"^F-BINARY ([a-f0-9]{64})  /arms/base/scx_lertick$") == digest,
             "packaged binary")
+    if trial is not None:
+        require(unique(boot, r"^P-BINARY ([a-f0-9]{64})  /arms/priorcpu/scx_lertick$") == trial,
+                "packaged trial binary")
+    else:
+        require(not re.search(r"^P-BINARY ", boot, re.M), "unexpected trial binary")
     unique(boot, r"^(COUNTER-BINARY [a-f0-9]{64}  /bin/sched-count)$")
     unique(boot, r"^(CPU-CONTROLLERS none)$")
     unique(boot, r"^(Cpus_allowed_list:\s+0-3)$")
@@ -205,6 +212,8 @@ def windows(serial, replica, digest):
         phases = ("clean", "counted") if replica == 1 else ("counted", "clean")
         phase = phases[(i - 1) // 8]
         tag = ORDERS[(i - 1) // 8].split()[(i - 1) % 8]
+        if trial is not None and tag == "E":
+            tag = "P"
         label = f"{i} {phase} {tag}"
         require(text.startswith(label + "\n"), "window order " + label)
         try:
@@ -227,7 +236,7 @@ def windows(serial, replica, digest):
                     "CPU window duration versus pgbench")
             n, p99, p999 = map(int, unique(text, r"^LATENCY (\d+) (\d+) (\d+)$"))
             require(.08 * tx < n < .12 * tx and 0 < p99 <= p999, "latency sample")
-            seq, raw = scheduler(text, tag, digest, seq, seen)
+            seq, raw = scheduler(text, tag, trial if tag == "P" else digest, seq, seen)
             require(unique(text, r"^DONE(?: (.*))?$") == f"{label} {seq}", "window teardown")
             cpu, outer0, outer1 = snapshots(text, hz, tx)
             events = trace_counts(text, phase, tx, outer0, outer1, pg_seconds, window_ns)
@@ -239,7 +248,7 @@ def windows(serial, replica, digest):
                    scx_event_deltas=raw.get("event_deltas", "-"))
 
 
-def fixture(replica, digest):
+def fixture(replica, digest, trial=None):
     rows = [f"PROFILE {replica} 30 100", "KERNEL 7.0.0-lab x86_64",
             "F-BINARY " + digest + "  /arms/base/scx_lertick",
             "COUNTER-BINARY " + "b" * 64 + "  /bin/sched-count",
@@ -251,6 +260,9 @@ def fixture(replica, digest):
         order = ["counted F", "counted E", "counted E", "counted F", "counted F",
                  "counted E", "counted E", "counted F", "clean E", "clean F",
                  "clean F", "clean E", "clean E", "clean F", "clean F", "clean E"]
+    if trial is not None:
+        rows += ["P-BINARY " + trial + "  /arms/priorcpu/scx_lertick"]
+        order = [p.replace(" E", " P") for p in order]
     cpu_ticks = (
         ("cpu", "452 14 140 1889 27 10 12 38 5 1"),
         ("cpu0", "100 10 30 200 7 2 3 5 4 1"),
@@ -271,24 +283,24 @@ def fixture(replica, digest):
     for i, item in enumerate(order, 1):
         phase, arm = item.split()
         label = f"{i} {item}"
-        rows += [f"MEASURE {label}", f"LOAD-SEQ {seq} {seq + (arm == 'F')}",
+        rows += [f"MEASURE {label}", f"LOAD-SEQ {seq} {seq + (arm != 'E')}",
                  f"WORKLOAD /bin/sched-count {phase} /tmp/enter-pg pgbench -h /tmp/pg "
                  f"-n -S -s 10 -c 16 -j 4 -T 30 -l --sampling-rate=0.10 "
                  f"--log-prefix=lat-{i} postgres",
                  "WINDOW-WALL 1000000000 31900000000"]
-        seq += arm == "F"
+        seq += arm != "E"
         for edge, ctxt, use, user, system in (("BEFORE", 1000, 0, 0, 0),
                                                ("AFTER", 13000, 86400, 64000, 22400)):
             rows += [f"STAT {edge} {k} {v if edge == 'AFTER' else '0 0 0 0 0 0 0 0 0 0'}"
                      for k, v in cpu_ticks]
             rows += [f"STAT {edge} ctxt {ctxt}", f"CG {edge} usage_usec {use}",
                      f"CG {edge} user_usec {user}", f"CG {edge} system_usec {system}"]
-            if arm == "F":
+            if arm != "E":
                 stats = {"stats": {"id": seq, "data": [[int(edge == "AFTER")]] * 72}}
                 rows += [f"BPF {edge} {json.dumps(stats)}"]
                 rows += [f"EVENT {edge} SCX_EV_{name} 0" for name in event_names]
-        if arm == "F":
-            rows += ["LIVE-BINARY " + digest + "  /proc/21/exe",
+        if arm != "E":
+            rows += ["LIVE-BINARY " + (trial if arm == "P" else digest) + "  /proc/21/exe",
                      "EXIT: unregistered from user space"]
         if phase == "counted":
             rows += ["COUNT-WALL 30800000000", "COUNT-INNER 1100 12900"]
@@ -335,6 +347,21 @@ def selftest():
                 counted["migration_abs_residual_events"] == 0,
                 "migration partition rates")
     serial = fixture(1, digest)
+    trial = "c" * 64
+    paired = fixture(1, digest, trial)
+    result = list(windows(paired, 1, digest, trial))
+    require(len(result) == 16 and sum(row["arm"] == "P" for row in result) == 8,
+            "trial pair windows")
+    for mixed, message in (
+            (paired.replace("LIVE-BINARY " + trial, "LIVE-BINARY " + digest, 1),
+             "loaded binary"),
+            (paired.replace("P-BINARY " + trial, "P-BINARY " + digest), "packaged trial")):
+        try:
+            list(windows(mixed, 1, digest, trial))
+        except ValueError as caught:
+            require(message in str(caught), str(caught))
+        else:
+            raise ValueError(f"missed pair negative control: {message}")
     for n, want in ((142, 8), (158, -8)):
         edge = serial.replace("COUNT 0 migrate_same_cpu 150", f"COUNT 0 migrate_same_cpu {n}", 1)
         row = list(windows(edge, 1, digest))[8]
@@ -380,12 +407,12 @@ def selftest():
 if __name__ == "__main__":
     if sys.argv[1:] == ["--selftest"]:
         selftest()
-    elif len(sys.argv) == 4:
-        table = list(windows(Path(sys.argv[1]).read_text(), int(sys.argv[2]), sys.argv[3]))
+    elif len(sys.argv) in (4, 5):
+        table = list(windows(Path(sys.argv[1]).read_text(), int(sys.argv[2]), *sys.argv[3:]))
         columns = dict.fromkeys(key for row in table for key in row)
         writer = csv.DictWriter(sys.stdout, columns, delimiter="\t", lineterminator="\n",
                                 restval="-")
         writer.writeheader()
         writer.writerows(table)
     else:
-        sys.exit("usage: read.py SERIAL_LOG REPLICA F_SHA256 | --selftest")
+        sys.exit("usage: read.py SERIAL_LOG REPLICA F_SHA256 [P_SHA256] | --selftest")

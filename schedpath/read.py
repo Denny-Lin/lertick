@@ -71,14 +71,14 @@ def reduce_episode(before, after, selector, period, arm):
             if changed_starts >= 100 and changed_covered >= .99 else None}
 
 
-def read_episodes(serial, replica, digest):
+def read_episodes(serial, replica, digest, trial=None):
     boot, *blocks = re.split(r"^MEASURE ", serial, flags=re.M)
     cohort = int(unique(boot, r"^PG-COHORT (\d+)$"))
     require(cohort > 1, "invalid cohort")
     period = (127, 131)[replica - 1]
     require(unique(boot, r"^ORIGIN-PERIOD (\d+)$") == str(period), "episode period")
     previous = None
-    for r, block in zip(windows(serial, replica, digest), blocks, strict=True):
+    for r, block in zip(windows(serial, replica, digest, trial), blocks, strict=True):
         if r["phase"] == "clean":
             require(not re.search(r"^EPISODE ", block, re.M), "episode probe in clean window")
             continue
@@ -181,6 +181,21 @@ def selftest():
     rejects(lambda: list(read_episodes(serial.replace("EPISODE BEFORE CPU 0 152400",
                                                       "EPISODE BEFORE CPU 0 152401"), 1, digest)),
             "between windows")
+    trial = "c" * 64
+    paired = re.split(r"^MEASURE ", fixture(1, digest, trial), flags=re.M)
+    paired[0] += "ORIGIN-PERIOD 127\nPG-COHORT 77\n"
+    for row in range(9, 17):
+        header, body = paired[row].split("\n", 1)
+        observer = re.findall(r"^(?:ORIGIN|EPISODE) .+$", blocks[row], re.M)
+        paired[row] = header + "\n" + "\n".join(observer) + "\n" + body
+    paired_serial = "MEASURE ".join(paired)
+    observations = list(read_episodes(paired_serial, 1, digest, trial))
+    require(len(observations) == 8 and observations[0]["arm"] == "P" and
+            observations[1]["arm"] == "F" and observations[1]["double_among_changed"] == 200 / 412,
+            "paired serial episode fixture")
+    rejects(lambda: list(read_episodes(paired_serial.replace("MEASURE 9 counted P",
+                                                             "MEASURE 9 counted F"),
+                                        1, digest, trial)), "window order")
     print("activation reader controls passed")
 
 
@@ -188,8 +203,8 @@ if __name__ == "__main__":
     if sys.argv[1:] == ["--selftest"]:
         selftest()
     else:
-        _, path, replica, digest = sys.argv
-        rows = list(read_episodes(Path(path).read_text(), int(replica), digest))
+        _, path, replica, digest, *trial = sys.argv
+        rows = list(read_episodes(Path(path).read_text(), int(replica), digest, *trial))
         writer = csv.DictWriter(sys.stdout, list(rows[0]), delimiter="\t", lineterminator="\n")
         writer.writeheader()
         writer.writerows(rows)

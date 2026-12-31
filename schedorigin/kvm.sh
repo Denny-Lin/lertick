@@ -10,18 +10,20 @@ test -c /dev/kvm
 test ! -e rootfs
 (cd kernel-images && sha256sum -c SHA256SUMS)
 grep -Fxq 7.0.0-schedorigin kernel-images/release
-mkdir -p rootfs/{etc,usr,bin,sys,dev,proc,root,tmp,var,run,arms/base,boot}
+mkdir -p rootfs/{etc,usr,bin,sys,dev,proc,root,tmp,var,run,arms/base,arms/priorcpu,boot}
 cp /usr/bin/busybox rootfs/bin/
 cp bin/base/scx_lertick rootfs/arms/base/
+cp bin/priorcpu/scx_lertick rootfs/arms/priorcpu/
 cc -static -O2 -Wall -Wextra -Werror schedcost/count.c -o rootfs/bin/sched-count
 sha256sum rootfs/bin/sched-count > result/counter-binary
 counter_digest=$(cut -d' ' -f1 result/counter-binary)
 ldd bin/base/scx_lertick > result/ldd-F
-if grep -q 'not found' result/ldd-F; then
-    cat result/ldd-F
+ldd bin/priorcpu/scx_lertick > result/ldd-P
+if grep -q 'not found' result/ldd-{F,P}; then
+    cat result/ldd-{F,P}
     exit 2
 fi
-awk '{for (i=1;i<=NF;i++) if ($i ~ /^\//) print $i}' result/ldd-F |
+awk '{for (i=1;i<=NF;i++) if ($i ~ /^\//) print $i}' result/ldd-{F,P} |
     sort -u | while read -r lib; do cp -L --parents "$lib" rootfs/; done
 bash half8/pack.sh
 cp schedcost/init rootfs/init
@@ -30,6 +32,7 @@ cp kernel-images/config rootfs/boot/config-7.0.0-schedorigin
 printf '%s\n' "$replica" > rootfs/replica
 printf '%s\n' "$period" > rootfs/origin-period
 touch rootfs/path-mode
+touch rootfs/priorcpu-pair
 (cd rootfs; find . -print0 | cpio --null -o -H newc | gzip -1 > ../boot.cpio.gz)
 sha256sum kernel-images/{kernel,config} boot.cpio.gz > result/kernel-image
 sudo -n timeout --kill-after=10s 1000s qemu-system-x86_64 -nodefaults -no-reboot -display none \
@@ -41,7 +44,8 @@ sudo -n timeout --kill-after=10s 1000s qemu-system-x86_64 -nodefaults -no-reboot
 grep -Fxq "COUNTER-BINARY $counter_digest  /bin/sched-count" result/serial.log
 grep -Fxq 'KERNEL 7.0.0-schedorigin x86_64' result/serial.log
 digest=$(sha256sum bin/base/scx_lertick | cut -d' ' -f1)
-python3 schedcost/read.py result/serial.log "$replica" "$digest" > result/windows.tsv
-python3 schedorigin/audit.py result/serial.log "$replica" "$digest" > result/origin.tsv
-python3 schedpath/read.py result/serial.log "$replica" "$digest" > result/episodes.tsv
+trial_digest=$(sha256sum bin/priorcpu/scx_lertick | cut -d' ' -f1)
+python3 schedcost/read.py result/serial.log "$replica" "$digest" "$trial_digest" > result/windows.tsv
+python3 schedorigin/audit.py result/serial.log "$replica" "$digest" "$trial_digest" > result/origin.tsv
+python3 schedpath/read.py result/serial.log "$replica" "$digest" "$trial_digest" > result/episodes.tsv
 cat result/episodes.tsv

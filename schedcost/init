@@ -59,15 +59,23 @@ chmod 755 /tmp/enter-pg
 
 s=/sys/kernel/sched_ext
 base=/arms/base/scx_lertick
+prior=/arms/priorcpu/scx_lertick
 replica=$(cat /replica)
 case "$replica" in
     1) phases="clean counted"; first="F E E F F E E F"; second="E F F E E F F E" ;;
     2) phases="counted clean"; first="F E E F F E E F"; second="E F F E E F F E" ;;
     *) exit 2 ;;
 esac
+if test -r /priorcpu-pair; then
+    first=$(printf '%s\n' "$first" | tr E P)
+    second=$(printf '%s\n' "$second" | tr E P)
+fi
 echo "PROFILE $replica 30 $(/bin/sched-count --hz)"
 uname -mr | sed 's/^/KERNEL /'
 sha256sum "$base" | sed 's/^/F-BINARY /'
+if test -r /priorcpu-pair; then
+    sha256sum "$prior" | sed 's/^/P-BINARY /'
+fi
 sha256sum /bin/sched-count | sed 's/^/COUNTER-BINARY /'
 grep -qx disabled "$s/state"
 /tmp/enter-pg initdb --no-sync --no-locale -A trust -D data
@@ -88,12 +96,12 @@ readout() {
 }
 
 check_load() {
-    if test "$tag" = F; then
+    if test "$tag" != E; then
         kill -0 "$pid" || return 1
         grep -qx enabled "$s/state" || return 1
         test "$(cat "$s/enable_seq")" -eq "$((seq + 1))" || return 1
         tr '\000' '\n' < /proc/"$pid"/cmdline > running-argv || return 1
-        printf '%s\n' "$base" --verbose > expected-argv || return 1
+        printf '%s\n' "$exe" --verbose > expected-argv || return 1
         cmp running-argv expected-argv
     else
         grep -qx disabled "$s/state" || return 1
@@ -109,8 +117,14 @@ for phase in $phases; do
         echo "MEASURE $row $phase $tag"
         grep -qx disabled "$s/state"
         seq=$(cat "$s/enable_seq")
-        if test "$tag" = F; then
-            "$base" --verbose > loader 2>&1 &
+        case "$tag" in
+            F) exe=$base ;;
+            P) exe=$prior ;;
+            E) exe= ;;
+            *) exit 2 ;;
+        esac
+        if test "$tag" != E; then
+            "$exe" --verbose > loader 2>&1 &
             pid=$!
             for try in $(seq 1 100); do
                 grep -qx enabled "$s/state" && break
@@ -123,7 +137,7 @@ for phase in $phases; do
         echo "LOAD-SEQ $seq $(cat "$s/enable_seq")"
         pg -n -S -s 10 -c 16 -j 4 -T 2 > warm
         check_load
-        if test "$tag" = F; then
+        if test "$tag" != E; then
             snap > map-before
             cat "$s/root/events" > events-before
         fi
@@ -166,7 +180,7 @@ for phase in $phases; do
                 sed 's/^/EPISODE AFTER /' "$observer/episodes"
             fi
         fi
-        if test "$tag" = F; then
+        if test "$tag" != E; then
             snap > map-after
             cat "$s/root/events" > events-after
         fi
@@ -183,7 +197,7 @@ for phase in $phases; do
             END {if (n!=NR || a<=0 || b<a) exit 1; print "LATENCY", n, a, b}' sorted
         rm -f lat-"$row".*
         check_load
-        if test "$tag" = F; then
+        if test "$tag" != E; then
             sed 's/^/BPF BEFORE /' map-before
             sed 's/^/BPF AFTER /' map-after
             sed 's/^/EVENT BEFORE /' events-before
