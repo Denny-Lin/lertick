@@ -12,7 +12,7 @@ from schedule import rows
 MEASURE = re.compile(r"^MEASURE (\d+) (base|E)$", re.M)
 SAMPLE = re.compile(
     r"^.*?\[[ \t]*(\d+)\][ \t]+(?:([A-Za-z?]+)[ \t]+)?"
-    r"(\d+)\.(\d{9}):[ \t]+(\d+)[ \t]+cpu-clock:[ \t]*.*$", re.M
+    r"(\d+)\.(\d{9}):[ \t]+(\d+)[ \t]+cpu-clock(?::I)?:[ \t]*.*$", re.M
 )
 LOSS = re.compile(r"PERF_RECORD_LOST|lost\s+\d+\s+(?:sample|event)|LOST [^\n]*(?:sample|event)", re.I)
 KERNEL_FRAME = re.compile(
@@ -54,7 +54,7 @@ def profile_clocks(lines, row_id, phase):
 
 
 def extract_stacks(lines, row_id, start, end, hz, delta):
-    exactly(rf"^PROFILE-LOSS-CHECK {row_id} (0)$", lines, f"{row_id} raw perf loss check")
+    loss = exactly(rf"^PROFILE-LOSS-CHECK {row_id} ([01])$", lines, f"{row_id} raw perf loss check")
     checksum, encoded = exactly(
         rf"^PROFILE-START {row_id} ([a-f0-9]{{64}})\n([A-Za-z0-9+/=\n]+)^PROFILE-END {row_id}$",
         lines,
@@ -64,6 +64,8 @@ def extract_stacks(lines, row_id, start, end, hz, delta):
     if hashlib.sha256(payload).hexdigest() != checksum:
         raise ValueError(f"{row_id}: profile checksum mismatch")
     stacks = gzip.decompress(payload).decode("utf-8", errors="strict")
+    if loss == "1":
+        return checksum, payload, 0, 0, "-", "-", "invalid-loss-check"
     if LOSS.search(stacks):
         raise ValueError(f"{row_id}: perf reported lost records")
     times = defaultdict(list)
@@ -76,7 +78,7 @@ def extract_stacks(lines, row_id, start, end, hz, delta):
             raise ValueError(f"{row_id}: sample outside the CPU or clock bracket")
         times[cpu].append(moment)
         modes[mode[:1] or "?"] += 1
-    if len(re.findall(r"\bcpu-clock:", stacks)) != sum(map(len, times.values())):
+    if len(re.findall(r"\bcpu-clock(?::I)?:", stacks)) != sum(map(len, times.values())):
         raise ValueError(f"{row_id}: unparsed sample headers")
     coverage = []
     for cpu, counters in enumerate(delta):
@@ -95,7 +97,7 @@ def extract_stacks(lines, row_id, start, end, hz, delta):
         raise ValueError(f"{row_id}: no symbolized kernel frames")
     count = sum(map(len, times.values()))
     permissions = ",".join(f"{mode}:{n}" for mode, n in sorted(modes.items()))
-    return checksum, payload, count, count * PERIOD, ",".join(coverage), permissions
+    return checksum, payload, count, count * PERIOD, ",".join(coverage), permissions, "usable"
 
 
 def measure(text, binary_sha, replica):
@@ -107,6 +109,8 @@ def measure(text, binary_sha, replica):
             or text.splitlines().count("GUEST-EXIT 0") != 1):
         raise ValueError("Guest did not finish cleanly")
     exactly(r"^PROFILE-PREFLIGHT ([1-9]\d*) lines$", text, "perf preflight")
+    exactly(r"^PROFILE-RATE-CEILING ([1-9]\d*)$", text, "guest perf sample-rate ceiling")
+    exactly(r"^PROFILE-EXCLUDE-IDLE (1)$", text, "idle task sample mask")
 
     previous_end = 0
     for index, ((arm, phase), record) in enumerate(zip(expected, found), 1):
@@ -182,17 +186,23 @@ def main():
     if not re.fullmatch(r"[a-f0-9]{64}", binary_sha):
         parser.error("malformed loader hash")
     measured = list(measure(args.log.read_text(), binary_sha, args.replica))
+    invalid = []
     with (args.output / "windows.tsv").open("w") as windows:
         print("window\tarm\tphase\ttx\ttps\tp99_us\tp999_us\tbusy_ticks\t"
               "system_ticks\tsteal_ticks\tticks_per_second\tstart_ns\tend_ns\tjit_symbols\t"
-              "samples\tsample_weight_ns\tcpu:count:span_ns\tmisc:count\tstacks_sha256", file=windows)
+              "samples\tsample_weight_ns\tcpu:count:span_ns\tmisc:count\tstacks_sha256\tprofile_status",
+              file=windows)
         for row, profile in measured:
             if profile:
-                checksum, payload, samples, weight, coverage, modes = profile
+                checksum, payload, samples, weight, coverage, modes, status = profile
                 (args.output / f"stacks-{row[0]}.txt.gz").write_bytes(payload)
+                if status != "usable":
+                    invalid.append(row[0])
             else:
-                checksum, samples, weight, coverage, modes = "-", 0, 0, "-", "-"
-            print(*row, samples, weight, coverage, modes, checksum, sep="\t", file=windows)
+                checksum, samples, weight, coverage, modes, status = "-", 0, 0, "-", "-", "clean"
+            print(*row, samples, weight, coverage, modes, checksum, status, sep="\t", file=windows)
+    if invalid:
+        raise SystemExit(f"Rejected the sampled stacks in windows {invalid}; raw logs retained")
 
 
 if __name__ == "__main__":

@@ -29,7 +29,7 @@ def stack_records(row, cpus=8, period=20_000_000, extra="", stale_cpu=-1,
     sample = "".join(
         f"postgres 54/54 [{cpu:03d}] K "
         f"{100 + row * 40 + (0 if cpu == stale_cpu else i // 40)}.{(i % 40) * 25_000_000:09d}: "
-        f"{period} cpu-clock: ffffffff {symbol} ([kernel.kallsyms])\n"
+        f"{period} cpu-clock:I: ffffffff {symbol} ([kernel.kallsyms])\n"
         f"\tffffffff {symbol} ([kernel.kallsyms])\n\n"
         for cpu in range(cpus)
         for i in range(1100 if cpu != short_cpu else 120)
@@ -40,7 +40,8 @@ def stack_records(row, cpus=8, period=20_000_000, extra="", stale_cpu=-1,
 
 
 def recording(replica=1, overrides=None):
-    data = ["PROFILE-PREFLIGHT 450 lines"]
+    data = ["PROFILE-RATE-CEILING 100000", "PROFILE-EXCLUDE-IDLE 1",
+            "PROFILE-PREFLIGHT 450 lines"]
     for index, (arm, phase) in enumerate(expected_rows(replica), 1):
         data.extend((f"MEASURE {index} {arm}", f"PROFILE-PHASE {index} {phase}"))
         if arm == "base":
@@ -129,6 +130,17 @@ class ReaderTests(unittest.TestCase):
     def test_missing_loss_check(self):
         self.reject(recording().replace("PROFILE-LOSS-CHECK 3 0\n", "", 1),
                     "raw perf loss check")
+
+    def test_missing_idle_task_setting(self):
+        self.reject(recording().replace("PROFILE-EXCLUDE-IDLE 1\n", "", 1),
+                    "idle task sample mask")
+
+    def test_reported_bad_profile_retains_clean_windows(self):
+        data = recording().replace("PROFILE-LOSS-CHECK 3 0", "PROFILE-LOSS-CHECK 3 1", 1)
+        observed = list(measure(data, SHA, 1))
+        self.assertEqual(observed[2][1][2], 0)
+        self.assertEqual(observed[2][1][-1], "invalid-loss-check")
+        self.assertEqual(sum(profile is None for _, profile in observed), 12)
 
     def test_unknown_symbols(self):
         for symbol in ("[unknown]", "ffffffff", "0xffffffff"):

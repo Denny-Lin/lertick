@@ -20,9 +20,10 @@ for setting in bpf_jit_enable bpf_jit_harden bpf_jit_kallsyms; do
     fi
 done
 awk '$1 !~ /^0+$/ && $3 == "schedule" {found=1} END {exit !found}' /proc/kallsyms
+echo "PROFILE-RATE-CEILING $(cat /proc/sys/kernel/perf_event_max_sample_rate)"
 set -o pipefail
 profile() {
-    /bin/guest-perf record -a -C 0-7 -e cpu-clock -c 20000000 -P -m 256 \
+    /bin/guest-perf record -a -C 0-7 -e cpu-clock:I -c 20000000 -P -m 256 \
         --clockid mono --call-graph fp,32 -o "$1" -- taskset 0xf /usr/bin/setpriv \
         --reuid=1000 --regid=1000 --clear-groups /usr/lib/postgresql/18/bin/pgbench \
         -h /tmp/pg -n -S -s 10 -c 16 -j 4 -T "$2" -l --sampling-rate=0.10 \
@@ -33,8 +34,12 @@ stacks() {
         -F comm,pid,tid,cpu,misc,time,event,period,ip,sym,dso
 }
 profile perf-preflight.data 1 preflight-lat > perf-preflight.pgbench
+/bin/guest-perf evlist -v -i perf-preflight.data > perf-preflight.events
+cat perf-preflight.events
+grep -Eq 'exclude_idle:[[:space:]]*1(,|[[:space:]]|$)' perf-preflight.events
+echo 'PROFILE-EXCLUDE-IDLE 1'
 stacks perf-preflight.data > perf-preflight.stacks
-grep -q 'cpu-clock:' perf-preflight.stacks
+grep -Eq 'cpu-clock(:I)?:' perf-preflight.stacks
 awk '$1 ~ /^[0-9a-f]+$/ && $1 !~ /^0+$/ && $2 ~ /^[A-Za-z_]/ &&
     $2 !~ /^(0x)?[a-fA-F0-9]+$/ && $NF == "([kernel.kallsyms])" {found=1}
     END {exit !found}' perf-preflight.stacks
@@ -68,9 +73,12 @@ WINDOW = r'''    grep -E '^cpu[0-7] ' /proc/stat | sed "s/^/PROFILE-CPU-BEFORE $
     head -1 /proc/stat > stat1
     grep -E '^cpu[0-7] ' /proc/stat | sed "s/^/PROFILE-CPU-AFTER $i /"
     if test "$phase" = profile; then
-        /bin/guest-perf report --stdio -D -i "perf-$i.data" |
-            awk '/PERF_RECORD_(LOST|THROTTLE|UNTHROTTLE)/{print; bad=1} END{exit bad+0}'
-        echo "PROFILE-LOSS-CHECK $i 0"
+        if /bin/guest-perf report --stdio -D -i "perf-$i.data" |
+            awk '/PERF_RECORD_(LOST|THROTTLE|UNTHROTTLE)/{print; bad=1} END{exit bad+0}'; then
+            echo "PROFILE-LOSS-CHECK $i 0"
+        else
+            echo "PROFILE-LOSS-CHECK $i 1"
+        fi
         stacks "perf-$i.data" > "stacks-$i"
         test -s "stacks-$i"
         gzip -c "stacks-$i" > "stacks-$i.gz"

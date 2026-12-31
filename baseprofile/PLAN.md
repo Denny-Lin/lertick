@@ -22,7 +22,12 @@ counts and timestamp spans by CPU. Attribute each sample once and
 report idle, unknown and callback/JIT attribution separately, with
 counts per completed transaction. Use a 20 ms software CPU-clock period
 with frame-pointer unwinding capped at 32 frames per sample and no inline
-expansion.
+expansion. Profile active work on all eight vCPUs without sampling the
+idle task (including work running in the idle task's context). Leave
+perf's default rate ceiling and adaptive throttling in place.
+If the raw audit finds a lost or throttled event, keep that row's stacks
+for diagnosis and exclude them from attribution. Continue collecting
+the remaining rows and fail the profile job after exporting its data.
 Software CPU-clock timer samples
 can miss long IRQ-disabled intervals. Use them to find sampled CPU
 contexts, without extrapolating their weights to missing CPU time
