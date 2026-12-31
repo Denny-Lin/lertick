@@ -6,6 +6,8 @@ case "${1:?replica}" in
     2) replica=2; period=131 ;;
     *) exit 2 ;;
 esac
+width=${2:-4}
+case "$width" in 4|8) ;; *) exit 2 ;; esac
 test -c /dev/kvm
 test ! -e rootfs
 (cd kernel-images && sha256sum -c SHA256SUMS)
@@ -29,6 +31,7 @@ chmod 755 rootfs/init
 cp kernel-images/config rootfs/boot/config-7.0.0-schedorigin
 printf '%s\n' "$replica" > rootfs/replica
 printf '%s\n' "$period" > rootfs/origin-period
+printf '%s\n' "$width" > rootfs/pg-width
 (cd rootfs; find . -print0 | cpio --null -o -H newc | gzip -1 > ../boot.cpio.gz)
 sha256sum kernel-images/{kernel,config} boot.cpio.gz > result/kernel-image
 sudo -n timeout --kill-after=10s 1000s qemu-system-x86_64 -nodefaults -no-reboot -display none \
@@ -40,7 +43,7 @@ sudo -n timeout --kill-after=10s 1000s qemu-system-x86_64 -nodefaults -no-reboot
 grep -Fxq "COUNTER-BINARY $counter_digest  /bin/sched-count" result/serial.log
 grep -Fxq 'KERNEL 7.0.0-schedorigin x86_64' result/serial.log
 digest=$(sha256sum bin/base/scx_lertick | cut -d' ' -f1)
-python3 schedcost/read.py result/serial.log "$replica" "$digest" > result/windows.tsv
-python3 schedorigin/audit.py result/serial.log "$replica" "$digest" > result/origin.tsv
-python3 schedstage/read.py result/serial.log "$replica" "$digest" > result/callbacks.tsv
+python3 schedcost/read.py result/serial.log "$replica" "$digest" "$width" > result/windows.tsv
+python3 schedorigin/audit.py result/serial.log "$replica" "$digest" "$width" > result/origin.tsv
+python3 schedstage/read.py result/serial.log "$replica" "$digest" "$width" > result/callbacks.tsv
 cat result/callbacks.tsv

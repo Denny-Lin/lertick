@@ -31,8 +31,18 @@ fi
 ln -s /run /var/run
 ln -s /proc/self/fd /dev/fd
 test "$(cat /sys/devices/system/cpu/online)" = 0-7
+possible=$(cat /sys/devices/system/cpu/possible)
+test "$possible" = 0-7
+printf 'POSSIBLE-CPUS %s\n' "$possible"
 test -r /sys/kernel/btf/vmlinux
 grep -m 1 '^flags' /proc/cpuinfo | grep -qw hypervisor
+width=4
+if test -r /pg-width; then width=$(cat /pg-width); fi
+case "$width" in
+    4) mask=0xf; allowed=0-3 ;;
+    8) mask=0xff; allowed=0-7 ;;
+    *) exit 2 ;;
+esac
 mkdir /sys/fs/cgroup/pg
 test -r /sys/fs/cgroup/pg/cpu.stat
 test -z "$(cat /sys/fs/cgroup/cgroup.subtree_control)"
@@ -41,11 +51,13 @@ export PATH=/usr/lib/postgresql/18/bin:/usr/bin:/bin LC_ALL=C HOME=/tmp/pg USER=
 mkdir /tmp/pg
 chown 1000:1000 /tmp/pg
 cd /tmp/pg
+printf '%s\n' "$mask" > /tmp/pg-mask
 cat > /tmp/enter-pg <<'EOF'
 #!/bin/sh
 set -eu
 printf '%s\n' "$$" > /sys/fs/cgroup/pg/cgroup.procs
-exec taskset 0xf /usr/bin/setpriv --reuid=1000 --regid=1000 --clear-groups "$@"
+IFS= read -r mask < /tmp/pg-mask
+exec taskset "$mask" /usr/bin/setpriv --reuid=1000 --regid=1000 --clear-groups "$@"
 EOF
 chmod 755 /tmp/enter-pg
 
@@ -66,7 +78,7 @@ grep -qx disabled "$s/state"
 /tmp/enter-pg pg_ctl -D data -l server.log -o '-k /tmp/pg -c listen_addresses= -c jit=off' -w start ||
     { cat server.log; exit 2; }
 postmaster=$(head -1 data/postmaster.pid)
-grep -E '^Cpus_allowed_list:[[:space:]]+0-3$' /proc/"$postmaster"/status
+grep -E "^Cpus_allowed_list:[[:space:]]+$allowed$" /proc/"$postmaster"/status
 grep -x '0::/pg' /proc/"$postmaster"/cgroup | sed 's/^/PG-CGROUP /'
 pg() {
     /tmp/enter-pg pgbench -h /tmp/pg "$@" postgres

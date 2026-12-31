@@ -54,12 +54,12 @@ def attribute(start, end, period, tx, arm, bpf_queue):
         yield dict(path=path, **fields)
 
 
-def measure(serial, replica, digest):
+def measure(serial, replica, digest, width=4):
     boot, *blocks = re.split(r"^MEASURE ", serial, flags=re.M)
     period = (127, 131)[replica - 1]
     require(unique(boot, r"^ORIGIN-PERIOD (\d+)$") == str(period), "callback sampling period")
     previous = None
-    for r, block in zip(windows(serial, replica, digest), blocks, strict=True):
+    for r, block in zip(windows(serial, replica, digest, width), blocks, strict=True):
         if r["phase"] == "clean":
             require(not re.search(r"^ORIGIN (BEFORE|AFTER) OP ", block, re.M),
                     "callback probe in clean window")
@@ -105,8 +105,10 @@ if __name__ == "__main__":
     if sys.argv[1:] == ["--selftest"]:
         selftest()
     else:
-        _, path, replica, digest = sys.argv
-        data = list(measure(Path(path).read_text(), int(replica), digest))
+        _, path, replica, digest, *extra = sys.argv
+        require(len(extra) <= 1, "unexpected arguments")
+        width = int(extra[0]) if extra else 4
+        data = list(measure(Path(path).read_text(), int(replica), digest, width))
         require(len(data) == 8 * len(PATHS), "incorrect callback row count")
         writer = csv.DictWriter(sys.stdout, list(data[0]), delimiter="\t", lineterminator="\n")
         writer.writeheader()

@@ -40,7 +40,7 @@ def keyed(text, prefix, grab, expected):
     return rows
 
 
-def snapshots(text, hz, tx):
+def snapshots(text, hz, tx, width=4):
     def stat(fields):
         key, *ticks = fields
         require(len(ticks) == (1 if key == "ctxt" else 10) and
@@ -67,7 +67,7 @@ def snapshots(text, hz, tx):
     def totals(keys):
         return [sum(d[k][i] for k in keys) * microseconds for i in range(10)]
 
-    a, p = totals(("cpu",)), totals(tuple(f"cpu{i}" for i in range(4)))
+    a, p = totals(("cpu",)), totals(tuple(f"cpu{i}" for i in range(width)))
     out = {
         "busy_us_tx": sum(a[i] for i in (0, 1, 2, 5, 6)),
         "system_us_tx": a[2],
@@ -82,7 +82,7 @@ def snapshots(text, hz, tx):
     return out, st0["ctxt"][0], st1["ctxt"][0]
 
 
-def trace_counts(text, phase, tx, outer0, outer1, pg_seconds, window_ns):
+def trace_counts(text, phase, tx, outer0, outer1, pg_seconds, window_ns, width=4):
     if phase == "clean":
         require(not re.search(r"^(?:COUNT(?: |-)|FILTER )", text, re.M),
                 "count in clean window")
@@ -110,7 +110,7 @@ def trace_counts(text, phase, tx, outer0, outer1, pg_seconds, window_ns):
     for name in NAMES:
         values = [counters[cpu, name][0] for cpu in range(8)]
         result[name + "_tx"] = sum(values) / tx
-        result[name + "_pgmask_tx"] = sum(values[:4]) / tx
+        result[name + "_pgmask_tx"] = sum(values[:width]) / tx
     switches = sum(counters[cpu, "sched_switch"][0] for cpu in range(8))
     require(outer0 <= inner0 <= inner1 <= outer1 and
             inner1 - inner0 - 8 <= switches <= outer1 - outer0 + 8 and
@@ -184,8 +184,9 @@ def workload(phase, row):
             f"--log-prefix=lat-{row} postgres")
 
 
-def windows(serial, replica, digest):
+def windows(serial, replica, digest, width=4):
     require(replica in (1, 2) and re.fullmatch(r"[a-f0-9]{64}", digest), "host provenance")
+    require(width in (4, 8), "unexpected workload affinity width")
     boot, *blocks = re.split(r"^MEASURE ", serial, flags=re.M)
     require(len(blocks) == 16, "expected 16 windows")
     hz = int(unique(boot, rf"^PROFILE {replica} 30 (\d+)$"))
@@ -195,7 +196,11 @@ def windows(serial, replica, digest):
             "packaged binary")
     unique(boot, r"^(COUNTER-BINARY [a-f0-9]{64}  /bin/sched-count)$")
     unique(boot, r"^(CPU-CONTROLLERS none)$")
-    unique(boot, r"^(Cpus_allowed_list:\s+0-3)$")
+    if width == 8 or re.search(r"^POSSIBLE-CPUS\b", boot, re.M):
+        require(unique(boot, r"^POSSIBLE-CPUS\b([^\n]*)$") == " 0-7",
+                "unexpected POSSIBLE-CPUS value")
+    mask = unique(boot, r"^Cpus_allowed_list:[ \t]*([^\n]*)$")
+    require(mask == f"0-{width - 1}", "unexpected Cpus_allowed_list")
     unique(boot, r"^(PG-CGROUP 0::/pg)$")
     unique(serial, r"^(COST-FINISHED\nGUEST-EXIT 0)$")
     require(re.findall(r"^GUEST-EXIT (\d+)$", serial, re.M) == ["0"], "guest exit")
@@ -229,8 +234,8 @@ def windows(serial, replica, digest):
             require(.08 * tx < n < .12 * tx and 0 < p99 <= p999, "latency sample")
             seq, raw = scheduler(text, tag, digest, seq, seen)
             require(unique(text, r"^DONE(?: (.*))?$") == f"{label} {seq}", "window teardown")
-            cpu, outer0, outer1 = snapshots(text, hz, tx)
-            events = trace_counts(text, phase, tx, outer0, outer1, pg_seconds, window_ns)
+            cpu, outer0, outer1 = snapshots(text, hz, tx, width)
+            events = trace_counts(text, phase, tx, outer0, outer1, pg_seconds, window_ns, width)
         except ValueError as error:
             raise ValueError(f"{label}: {error}") from error
         yield dict(replica=replica, row=i, phase=phase, arm=tag, transactions=tx,
@@ -243,7 +248,8 @@ def fixture(replica, digest):
     rows = [f"PROFILE {replica} 30 100", "KERNEL 7.0.0-lab x86_64",
             "F-BINARY " + digest + "  /arms/base/scx_lertick",
             "COUNTER-BINARY " + "b" * 64 + "  /bin/sched-count",
-            "CPU-CONTROLLERS none", "Cpus_allowed_list:\t0-3", "PG-CGROUP 0::/pg"]
+            "CPU-CONTROLLERS none", "POSSIBLE-CPUS 0-7",
+            "Cpus_allowed_list:\t0-3", "PG-CGROUP 0::/pg"]
     order = ["clean F", "clean E", "clean E", "clean F", "clean F", "clean E",
              "clean E", "clean F", "counted E", "counted F", "counted F", "counted E",
              "counted E", "counted F", "counted F", "counted E"]
@@ -335,6 +341,30 @@ def selftest():
                 counted["migration_abs_residual_events"] == 0,
                 "migration partition rates")
     serial = fixture(1, digest)
+    full = serial.replace("Cpus_allowed_list:\t0-3", "Cpus_allowed_list:\t0-7")
+    old_half = serial.replace("POSSIBLE-CPUS 0-7\n", "")
+    require(list(windows(old_half, 1, digest)) == list(windows(serial, 1, digest)),
+            "legacy half affinity archive")
+    all_rows = list(windows(full, 1, digest, 8))
+    require(len(all_rows) == 16 and
+            all_rows[0]["pgmask_system_us_tx"] == all_rows[0]["system_us_tx"] and
+            all_rows[0]["pgmask_steal_us_tx"] == all_rows[0]["steal_us_tx"] and
+            all_rows[8]["sched_switch_pgmask_tx"] == 1 and
+            all_rows[8]["migrate_changed_cpu_pgmask_tx"] == 6800 / 12000,
+            "full affinity CPU and event denominators")
+    try:
+        list(windows(full.replace("POSSIBLE-CPUS 0-7\n", ""), 1, digest, 8))
+    except ValueError as caught:
+        require("POSSIBLE-CPUS" in str(caught), str(caught))
+    else:
+        raise ValueError("missing possible CPU record")
+    for log, width in ((full, 4), (serial, 8)):
+        try:
+            list(windows(log, 1, digest, width))
+        except ValueError as caught:
+            require("Cpus_allowed_list" in str(caught), str(caught))
+        else:
+            raise ValueError("matched a different CPU mask")
     for n, want in ((142, 8), (158, -8)):
         edge = serial.replace("COUNT 0 migrate_same_cpu 150", f"COUNT 0 migrate_same_cpu {n}", 1)
         row = list(windows(edge, 1, digest))[8]
@@ -342,6 +372,10 @@ def selftest():
                 row["migration_abs_residual_events"] == abs(want) and
                 row["migration_max_abs_cpu_residual"] == abs(want), "migration residual boundary")
     edits = (
+            ("POSSIBLE-CPUS 0-7", "POSSIBLE-CPUS 0-15", "POSSIBLE-CPUS"),
+            ("POSSIBLE-CPUS 0-7", "POSSIBLE-CPUS 0-7\nPOSSIBLE-CPUS 0-15", "POSSIBLE-CPUS"),
+            ("Cpus_allowed_list:\t0-3", "Cpus_allowed_list:\t0-3\nCpus_allowed_list:\t0-7",
+             "Cpus_allowed_list"),
             ("LOAD-SEQ 40 41", "LOAD-SEQ 40 40", "load sequence"),
             ("LIVE-BINARY a", "LIVE-BINARY b", "loaded binary digest"),
             ("--log-prefix=lat-1 postgres", "--log-prefix=lat-2 postgres", "workload argv"),
@@ -374,18 +408,19 @@ def selftest():
             require(error in str(caught), f"wrong negative-control failure: {caught}")
         else:
             raise ValueError(f"missed negative control: {error}")
-    print(f"schedcost reader selftest passed (32 valid windows, {len(invalid)} invalid logs)")
+    print(f"schedcost reader selftest passed (64 valid windows, {len(invalid) + 3} invalid logs)")
 
 
 if __name__ == "__main__":
     if sys.argv[1:] == ["--selftest"]:
         selftest()
-    elif len(sys.argv) == 4:
-        table = list(windows(Path(sys.argv[1]).read_text(), int(sys.argv[2]), sys.argv[3]))
+    elif len(sys.argv) in (4, 5):
+        width = int(sys.argv[4]) if len(sys.argv) == 5 else 4
+        table = list(windows(Path(sys.argv[1]).read_text(), int(sys.argv[2]), sys.argv[3], width))
         columns = dict.fromkeys(key for row in table for key in row)
         writer = csv.DictWriter(sys.stdout, columns, delimiter="\t", lineterminator="\n",
                                 restval="-")
         writer.writeheader()
         writer.writerows(table)
     else:
-        sys.exit("usage: read.py SERIAL_LOG REPLICA F_SHA256 | --selftest")
+        sys.exit("usage: read.py SERIAL_LOG REPLICA F_SHA256 [WIDTH] | --selftest")
