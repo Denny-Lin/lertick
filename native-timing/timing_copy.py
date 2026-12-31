@@ -34,6 +34,8 @@ static __noinline int sample_end(u32 slot, u64 start)
 
 	if (!row)
 		return 0;
+	/* Preserve the bound when Clang narrows a caller's C bool. */
+	barrier_var(slot);
 	slot &= 3;
 	row->calls[slot]++;
 	if (start) {
