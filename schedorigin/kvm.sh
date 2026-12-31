@@ -11,6 +11,11 @@ case "$width" in
     4|8) ;;
     *) exit 2 ;;
 esac
+case "${SCX_BENCH_BACKGROUND:-}" in
+    '') ;;
+    idle|busy) test "$width" = 4 ;;
+    *) exit 2 ;;
+esac
 test -c /dev/kvm
 test ! -e rootfs
 (cd kernel-images && sha256sum -c SHA256SUMS)
@@ -35,6 +40,9 @@ cp kernel-images/config rootfs/boot/config-7.0.0-schedorigin
 printf '%s\n' "$replica" > rootfs/replica
 printf '%s\n' "$period" > rootfs/origin-period
 printf '%s\n' "$width" > rootfs/pg-width
+if [ -n "${SCX_BENCH_BACKGROUND:-}" ]; then
+    printf '%s\n' "$SCX_BENCH_BACKGROUND" > rootfs/background
+fi
 (cd rootfs; find . -print0 | cpio --null -o -H newc | gzip -1 > ../boot.cpio.gz)
 sha256sum kernel-images/{kernel,config} boot.cpio.gz > result/kernel-image
 sudo -n timeout --kill-after=10s 1000s qemu-system-x86_64 -nodefaults -no-reboot -display none \

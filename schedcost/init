@@ -1,7 +1,14 @@
 #!/bin/busybox sh
 export PATH=/bin HOME=/root
 /bin/busybox --install -s /bin
+burn_pids=
+stop_burners() {
+    for child in $burn_pids; do kill -TERM "$child" 2>/dev/null || :; done
+    for child in $burn_pids; do wait "$child" 2>/dev/null || :; done
+    burn_pids=
+}
 finish() {
+    stop_burners
     echo "GUEST-EXIT $1"
     sleep 1
     poweroff -f
@@ -86,6 +93,49 @@ pg() {
 pg -i -s 10 -q
 pg -n -S -s 10 -c 16 -j 4 -T 4 > prewarm
 
+if test -r /background; then
+    background=$(cat /background)
+    case "$background" in
+        idle) ;;
+        busy)
+            for core in 4 5 6 7; do
+                bitmap=$(printf '0x%x' "$((1 << core))")
+                taskset "$bitmap" /bin/sh -c 'while :; do :; done' &
+                child=$!
+                burn_pids="$burn_pids $child"
+                for attempt in $(seq 1 100); do
+                    if grep -qx sh /proc/"$child"/comm &&
+                       grep -Eq "^Cpus_allowed_list:[[:space:]]+$core$" /proc/"$child"/status; then
+                        break
+                    fi
+                    kill -0 "$child"
+                    sleep 0.01
+                done
+                grep -qx sh /proc/"$child"/comm
+                grep -Eq "^Cpus_allowed_list:[[:space:]]+$core$" /proc/"$child"/status
+                printf 'BURNER %s %s\n' "$core" "$child"
+            done ;;
+        *) exit 2 ;;
+    esac
+    echo "BACKGROUND $background"
+fi
+
+read_burners() {
+    core=4
+    for child in $burn_pids; do
+        grep -Eq "^Cpus_allowed_list:[[:space:]]+$core$" /proc/"$child"/status
+        grep -Fxq '0::/' /proc/"$child"/cgroup
+        test "$(readlink /proc/"$child"/exe)" = /bin/busybox
+        awk -v edge="$1" -v core="$core" -v pid="$child" -v parent="$$" '
+            NF>=22 && $1==pid && $2=="(sh)" && $3!="Z" && $4==parent && $20==1 {
+                print "BURN", edge, core, pid, $22, $14, $15
+                ok=1
+            }
+            END {exit !ok}' /proc/"$child"/stat
+        core=$((core + 1))
+    done
+}
+
 readout() {
     awk -v edge="$1" '/^cpu([0-7])? |^ctxt / {print "STAT", edge, $0}' /proc/stat
     awk -v edge="$1" '/^(usage|user|system)_usec / {print "CG", edge, $0}' /sys/fs/cgroup/pg/cpu.stat
@@ -147,12 +197,14 @@ for phase in $phases; do
         printf 'WORKLOAD'
         printf ' %s' "$@"
         printf '\n'
+        read_burners BEFORE
         window_begin=$(/bin/sched-count --clock)
         readout BEFORE
         if "$@" > summary 2> pg-err; then
             readout AFTER
             window_end=$(/bin/sched-count --clock)
             echo "WINDOW-WALL $window_begin $window_end"
+            read_burners AFTER
         else
             cat summary pg-err
             exit 4
@@ -196,4 +248,5 @@ for phase in $phases; do
 done
 test "$row" -eq 16
 /tmp/enter-pg pg_ctl -D data -m fast -w stop
+stop_burners
 echo COST-FINISHED

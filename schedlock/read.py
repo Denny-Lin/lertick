@@ -45,7 +45,7 @@ def delta(old, new, key):
     return tuple(b - a for a, b in zip(old[key], new[key], strict=True))
 
 
-def summary(block, tx, arm):
+def summary(block, tx, arm, emitters=range(8)):
     before, after = [lock_rows(block, edge) for edge in ("BEFORE", "AFTER")]
     old, new = [columns(block, edge) for edge in ("BEFORE", "AFTER")]
     (escaped0, o0), (escaped1, o1) = [snapshot(block, edge) for edge in ("BEFORE", "AFTER")]
@@ -70,6 +70,8 @@ def summary(block, tx, arm):
                 require(min(r) >= 0 and chosen <= n and active_samples + dropped == chosen and
                         steal + active == elapsed and (active_samples or not elapsed),
                         "inconsistent lock clocks")
+                if cpu not in emitters:
+                    continue
                 calls += n
                 samples += active_samples
                 rejected += dropped
@@ -135,6 +137,13 @@ def selftest():
             rows["remote_transfer", "dispatch_rq"]["calls"] == 0 and
             rows["local_done", "source_rq"]["calls"] == 0 and
             rows["local_done", "source_dsq"]["adjusted_us_tx"] == .12, "lock path fixture")
+    lower = {(r["outcome"], r["lock"]): r for r in summary(serial, 1000, "F", range(4))}
+    upper = {(r["outcome"], r["lock"]): r for r in summary(serial, 1000, "F", range(4, 8))}
+    require(lower["remote_fail", "source_rq"]["adjusted_us_tx"] == .72 and
+            upper["remote_fail", "source_rq"]["calls"] == 0 and
+            lower["local_done", "source_dsq"]["calls"] == 0 and
+            upper["local_done", "source_dsq"]["adjusted_us_tx"] == .12,
+            "emitter group fixture")
     exchanged = serial.replace("AFTER LOCK 2 remote_fail dispatch_rq 4000",
                                "AFTER LOCK 2 remote_fail dest_rq 4000").replace(
         "AFTER LOCK 2 remote_fail dest_rq 0", "AFTER LOCK 2 remote_fail dispatch_rq 0")

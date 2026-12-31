@@ -1,8 +1,8 @@
-name: Split move lock costs by guest affinity width
+name: Compare remote move locks under added guest CPU load
 on:
   push:
-    branches: ['bench/lertick-lock-width-1231']
-    paths: ['.github/workflows/route-width.yml', 'schedroute/*.sh', 'schedroute/read.py', 'schedcost/init', 'schedcost/read.py', 'schedorigin/kvm.sh', 'schedorigin/audit.py', 'schedlock/read.py']
+    branches: ['bench/lertick-lock-pressure-1231']
+    paths: ['.github/workflows/lock-pressure.yml', 'schedroute/*.sh', 'schedroute/read.py', 'schedcost/init', 'schedcost/read.py', 'schedorigin/kvm.sh', 'schedorigin/audit.py', 'schedlock/read.py', 'schedlock/pressure.py', 'schedlock/pressure.sh']
 permissions:
   contents: read
   actions: read
@@ -57,27 +57,24 @@ jobs:
           mkdir -p bin/base
           cp scx/target/release/scx_lertick bin/base/
           printf '%s\n' '592285a8669ad5927d928c5e396ddca519ebd2edf633028d6760cf7b9cbcdb03  bin/base/scx_lertick' | sha256sum -c -
-          sha256sum src/bpf/main.bpf.c bin/base/scx_lertick schedcost/{init,count.c,read.py} schedorigin/{kvm.sh,audit.py} schedroute/{read.py,width.sh} schedlock/read.py > result/hashes
+          sha256sum src/bpf/main.bpf.c bin/base/scx_lertick schedcost/{init,count.c,read.py} schedorigin/{kvm.sh,audit.py} schedroute/{read.py,width.sh} schedlock/{read.py,pressure.py,pressure.sh} > result/hashes
           cc -Wall -Wextra -Werror -O2 bench/snap.c -lbpf -o snap
           python3 schedcost/read.py --selftest
           python3 schedorigin/audit.py --selftest
           python3 schedroute/read.py --selftest
           python3 schedlock/read.py --selftest
-      - name: Run both guest affinity masks on this host
+          python3 schedlock/pressure.py --selftest
+          /usr/bin/busybox sh -n schedcost/init
+      - name: Compare quiet and busy CPUs 4–7 on this host
         env:
           REPLICA: ${{ matrix.replica }}
-          ROUTE_WITH_LOCKS: '1'
-        run: |
-          set -euo pipefail
-          bash schedroute/width.sh "$REPLICA"
-          test -s width-4/result/locks.tsv
-          test -s width-8/result/locks.tsv
+        run: bash schedlock/pressure.sh "$REPLICA"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: lock-width-${{ matrix.replica }}
+          name: lock-pressure-${{ matrix.replica }}
           path: |
             result
-            width-4/result
-            width-8/result
+            idle/result
+            busy/result
           retention-days: 30
