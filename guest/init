@@ -28,7 +28,9 @@ test -r /sys/kernel/btf/vmlinux
 grep '^flags' /proc/cpuinfo | head -1 | grep -q 'hypervisor'
 set +x
 check_affine=0
-if test "$(cat /cases)" = 'base priorcpu E'; then check_affine=1; fi
+case "$(cat /cases)" in
+    'base priorcpu E'|'base maskedsync E') check_affine=1 ;;
+esac
 for tag in $(cat /cases); do
     grep -qx disabled "$s/state"
     seq0=$(cat "$s/enable_seq")

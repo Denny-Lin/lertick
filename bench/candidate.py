@@ -455,6 +455,20 @@ out:
 	return moved;
 }''')
 
+def maskedsync(src):
+    marker = '/*\n * Selection picks the wakeup CPU.'
+    rule = Path("maskedsync/selector.bpf.inc").read_text()
+    src = replace(src, marker, rule + '\n' + marker)
+    return replace(src, '''	if (!sel_eligible(p, this, wake_flags))
+		return scx_bpf_select_cpu_dfl(p, prev_cpu, wake_flags,
+					      &is_idle);''', '''	if (!sel_eligible(p, this, wake_flags)) {
+		if (mask_sync_wake(p, this, wake_flags))
+			wake_flags &= ~(u64)SCX_WAKE_SYNC;
+		return scx_bpf_select_cpu_dfl(p, prev_cpu, wake_flags,
+					      &is_idle);
+	}''')
+
+
 def priorcpu(src):
     marker = '/*\n * Selection picks the wakeup CPU.'
     rule = Path("affinewake/selector.bpf.inc").read_text()
@@ -474,7 +488,7 @@ variants = {
     'foundarg': foundarg, 'stackkey': stackkey, 'shiftarg': shiftarg, 'chargearg': chargearg, 'blockwalk': blockwalk, 'blockcall': blockcall, 'barrierreg': barrierreg, 'mapreuse': mapreuse,
     'snapshot': snapshot, 'prefwalk': prefwalk, 'wordloop': wordloop,
     'splitwalk': splitwalk, 'departed': departed, 'move': local_move, 'scan': scan,
-    'progress': progress, 'owner': owner, 'priorcpu': priorcpu,
+    'progress': progress, 'owner': owner, 'priorcpu': priorcpu, 'maskedsync': maskedsync,
 }
 base = Path('base.c').read_bytes()
 if hashlib.sha256(base).hexdigest() != 'de552c3acc8bf143c64eebe98b71598ea794560786c3b19c4d5178fdd299f890':

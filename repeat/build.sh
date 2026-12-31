@@ -15,6 +15,9 @@ for tag in base "$arm"; do
   if [ "$arm" = priorcpu ]; then
     bash affinewake/check.sh "$tag"
   fi
+  if [ "$arm" = maskedsync ]; then
+    bash maskedsync/check.sh "$tag"
+  fi
   cc -std=gnu11 -O2 -I"replay-$tag/clean" replay/members.c -o members
   ./members
   sed -n '/^static __always_inline bool head_key(/,/^}/p; /^__noinline u64 earliest_allowed(/,/^}/p' "$src" > head.h

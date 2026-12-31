@@ -107,6 +107,7 @@ static u32 host_this;		/* the CPU running the callback */
 static s32 host_idle = -1;	/* the one idle CPU, or -1 */
 static u32 host_idle_picks;	/* scx_bpf_pick_idle_cpu() calls */
 static u32 host_dfl_calls;	/* scx_bpf_select_cpu_dfl() calls */
+static u64 host_dfl_flags;	/* flags passed to that kfunc */
 /* a DSQ whose head reads are all made unsure (no real change of head) */
 static u64 unsure_dsq = SCX_DSQ_INVALID;
 static u32 unsure_try[8];	/* its reads, by try of the last dispatch */
@@ -349,7 +350,7 @@ static s32 scx_bpf_select_cpu_dfl(struct task_struct *p, s32 prev_cpu,
 				  u64 wake_flags, bool *is_idle)
 {
 	(void)p;
-	(void)wake_flags;
+	host_dfl_flags = wake_flags;
 	*is_idle = false;
 	host_dfl_calls++;
 	return prev_cpu;
@@ -505,6 +506,7 @@ static void reset(u32 n)
 	host_this	= 0;
 	host_idle	= -1;
 	host_idle_picks = host_dfl_calls = 0;
+	host_dfl_flags = 0;
 	unsure_dsq	= SCX_DSQ_INVALID;
 	memset(unsure_try, 0, sizeof(unsure_try));
 	refuse_p   = NULL;
