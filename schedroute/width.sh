@@ -9,7 +9,11 @@ printf '%s\n' "${order[@]}" | tee result/width-order
 for width in "${order[@]}"; do
     dir="width-$width"
     mkdir -p "$dir/result"
-    for path in bin half8 schedcost schedorigin schedroute snap kernel-images; do
+    paths=(bin half8 schedcost schedorigin schedroute snap kernel-images)
+    if [ "${ROUTE_WITH_LOCKS:-0}" = 1 ]; then
+        paths+=(schedlock)
+    fi
+    for path in "${paths[@]}"; do
         ln -s "../$path" "$dir/$path"
     done
     (

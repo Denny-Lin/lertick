@@ -49,4 +49,7 @@ digest=$(sha256sum bin/base/scx_lertick | cut -d' ' -f1)
 python3 schedcost/read.py result/serial.log "$replica" "$digest" "$width" > result/windows.tsv
 python3 schedorigin/audit.py result/serial.log "$replica" "$digest" "$width" > result/origin.tsv
 python3 schedroute/read.py result/serial.log "$replica" "$digest" "$width" > result/routes.tsv
+if [ "${ROUTE_WITH_LOCKS:-0}" = 1 ]; then
+    python3 schedlock/read.py result/serial.log "$replica" "$digest" "$width" > result/locks.tsv
+fi
 cat result/routes.tsv
