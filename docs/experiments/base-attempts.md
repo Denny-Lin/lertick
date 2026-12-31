@@ -13,6 +13,10 @@ another workload, the candidate comparisons below include that target.
 Performance and service are separate gates. A replay or service pass
 does not qualify an otherwise inconclusive gain.
 
+The current batch advances only when throughput, p99 and p99.9 improve
+on both allocations. A tie does not count as an improvement. Keep F and
+end the batch if no candidate clears the three measurements.
+
 | Direction | Mechanism or variant | Decision | Evidence |
 | --- | --- | --- | --- |
 | Remote move | Local head iterator shortcut (`move`) | No repeatable gain | [Paired results](https://github.com/Denny-Lin/lertick/blob/be3f912/bench/RESULTS.md) |
@@ -36,7 +40,7 @@ does not qualify an otherwise inconclusive gain.
 | Dispatch scan | `bpf_loop()` over preferred queues | −0.70% pooled TPS | [Paired run](https://github.com/Denny-Lin/lertick/actions/runs/52970167075) |
 | Dispatch scan | Branch likelihood hint for empty DSQ | Executable BPF identical, workload unnecessary | [Object comparison](https://github.com/Denny-Lin/lertick/actions/runs/52972740136) |
 | Dispatch scan | Open-coded four-attempt dispatch loop | Fewer instructions, −0.49% pooled TPS | [Paired run](https://github.com/Denny-Lin/lertick/actions/runs/52974580029) |
-| Dispatch scan | One live whole-group empty observation | Independently reviewed prototype, running on the disposable kernel | [Plan](https://github.com/Denny-Lin/lertick/blob/4f620565a9dd159c146daa319f08ea9d4f43f255/dsqempty/PLAN.md), [paired run](https://github.com/Denny-Lin/lertick/actions/runs/53032212274) |
+| Dispatch scan | One live whole-group empty observation | Keep F. TPS +1.88% and +1.49%. The first gain was inside F/F variation, and p99.9 changed −3.99% and +71.35%. No confirmation run. | [Plan](https://github.com/Denny-Lin/lertick/blob/4f620565a9dd159c146daa319f08ea9d4f43f255/dsqempty/PLAN.md), [paired run](https://github.com/Denny-Lin/lertick/actions/runs/53032212274) |
 | Affinity lookup | Cached mask membership with current progress (`progress`) | No repeatable gain | [Paired results](https://github.com/Denny-Lin/lertick/blob/be3f912/bench/RESULTS.md) |
 | Affinity lookup | First slot outside the numeric iterator | Below the sustained-pair gate | [Paired run](https://github.com/Denny-Lin/lertick/actions/runs/52976301239), [native ARM replacement](https://github.com/Denny-Lin/lertick/actions/runs/52980173868) |
 | Affinity lookup | Reuse validated CPU ID bound | Removing calls did not yield a repeatable effect | [Paired run](https://github.com/Denny-Lin/lertick/actions/runs/52984075011) |
@@ -49,6 +53,9 @@ does not qualify an otherwise inconclusive gain.
 | Wake CPU selection | Fixed `idle` and `current` versus learned, offered-rate PG on native x86 and ARM | Neither fixed mode passed on all four allocations | [Native comparison](https://github.com/Denny-Lin/lertick/actions/runs/52994358637) |
 | CPU accounting | Reuse the state already read to charge execution (`chargearg`) | Within same-build throughput variation, tails mixed | [Paired results](https://github.com/Denny-Lin/lertick/actions/runs/52833310971) |
 | Scan and CPU accounting | Combine dispatch result storage and shift reuse with `chargearg` (`mapreuse`) | Native and first guest effects inside F/F variation | [Paired results](https://github.com/Denny-Lin/lertick/actions/runs/52837431952), [replication](https://github.com/Denny-Lin/lertick/blob/be3f912/rqwait/RESULTS.md) |
+| BPF code generation | Clang 20 `-Os` with byte-identical F source | Keep F. TPS −0.12% and +1.39%, within F/F variation. Neither allocation reached 10/12 throughput wins. | [GitHub run](https://github.com/Denny-Lin/lertick/actions/runs/53034196021) |
+| BPF code generation | Clang 20 `-O3 -fno-unroll-loops` with byte-identical F source | Keep F. TPS −0.44% and −0.09%. The modest tail improvement on the first allocation did not repeat. | [GitHub run](https://github.com/Denny-Lin/lertick/actions/runs/53034196021) |
+| BPF code generation | Clang 20 `-O1` with byte-identical F source | Keep F. TPS −0.27% and +0.30%, within F/F variation. p99 was higher on both allocations. | [Plan](https://github.com/Denny-Lin/lertick/blob/b4eea26f0b140a7fea2f0e8950d9ee47bb2800d7/codegen/PLAN.md), [GitHub run](https://github.com/Denny-Lin/lertick/actions/runs/53034196021) |
 
 ## Diagnostics and invalid measurements
 
@@ -66,3 +73,6 @@ does not qualify an otherwise inconclusive gain.
 The [performance report](base-2026-12-31.md) gives the target workload,
 quantitative results, and service coverage. All recordings have an
 associated branch and source revision in the supporting reports or logs.
+Both final batches completed. None of the four candidates improved TPS,
+p99 and p99.9 reproducibly against F. The batch ended without a follow-up
+run or a scheduler change.
