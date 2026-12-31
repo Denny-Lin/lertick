@@ -19,7 +19,14 @@ for tag in "$@"; do
 done
 
 mkdir -p rootfs/boot
-if test "$*" = 'base peekcount E'; then
+if test "$*" = 'base stockcount E'; then
+    kernel=kernel-images/kernel
+    cp stockpeek/kfunc.sh rootfs/bin/verify-stockpeek
+    (cd kernel-images && sha256sum -c SHA256SUMS)
+    grep -Fxq 7.1.0-stockpeek kernel-images/release
+    grep -Fxq 8cd9520d35a6c38db6567e97dd93b1f11f185dc6 kernel-images/source
+    cp kernel-images/config rootfs/boot/config-7.1.0-stockpeek
+elif test "$*" = 'base peekcount E'; then
     kernel=kernel-images/kernel
     cp peekcount/kfunc.sh rootfs/bin/verify-peekcount
     (cd kernel-images && sha256sum -c SHA256SUMS)

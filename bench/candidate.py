@@ -476,6 +476,11 @@ def peekcount(src):
 		if (!p) {""")
 
 
+def stockcount(src):
+    return replace(src, "LINUX_KERNEL_VERSION < KERNEL_VERSION(7, 1, 0))",
+                   "LINUX_KERNEL_VERSION < KERNEL_VERSION(7, 2, 0))")
+
+
 def maskedsync(src):
     marker = '/*\n * Selection picks the wakeup CPU.'
     rule = Path("maskedsync/selector.bpf.inc").read_text()
@@ -510,7 +515,7 @@ variants = {
     'snapshot': snapshot, 'prefwalk': prefwalk, 'wordloop': wordloop,
     'splitwalk': splitwalk, 'departed': departed, 'move': local_move, 'scan': scan,
     'progress': progress, 'owner': owner, 'priorcpu': priorcpu, 'maskedsync': maskedsync,
-    'peekcount': peekcount,
+    'peekcount': peekcount, 'stockcount': stockcount,
 }
 base = Path('base.c').read_bytes()
 if hashlib.sha256(base).hexdigest() != 'de552c3acc8bf143c64eebe98b71598ea794560786c3b19c4d5178fdd299f890':

@@ -28,6 +28,19 @@ for tag in base "$arm"; do
   if [ "$combined" -eq 1 ]; then
     bash peekcount/check.sh "replay-$tag/clean"
   fi
+  if [ "$arm" = stockcount ]; then
+    counted=0
+    if [ "$tag" = stockcount ]; then counted=1; fi
+    cc -std=gnu11 -O2 -DCOUNTED="$counted" -I. -I"replay-$tag/clean" stockpeek/head.c -o stock-head
+    ./stock-head
+    if [ "$tag" = base ]; then
+      cc -std=gnu11 -O2 -DCOUNTED=1 -I. -I"replay-$tag/clean" stockpeek/head.c -o stock-fault
+      rc=0
+      ./stock-fault > result/stock-fault.log 2>&1 || rc=$?
+      test "$rc" -eq 71
+      grep -Fx 'stock peek case 71' result/stock-fault.log
+    fi
+  fi
   if [ "$arm" = foundarg ] || [ "$arm" = stackkey ] || [ "$arm" = mapreuse ]; then
     expected=2
     case "$tag" in foundarg) expected=1 ;; stackkey|mapreuse) expected=0 ;; esac
