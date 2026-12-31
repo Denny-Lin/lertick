@@ -1,0 +1,103 @@
+name: Compare common IRQ-off scheduler work
+on:
+  push:
+    branches: ['bench/lertick-irq-envelope-1231']
+    paths: ['.github/workflows/irq-envelope.yml', 'irqenvelope/**', 'schedorigin/*.sh']
+permissions:
+  contents: read
+env:
+  ORIGIN_EXTENSION: irqenvelope
+jobs:
+  kernel:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Check the paired log reader before building Linux
+        run: python3 -B irqenvelope/read.py --selftest
+      - uses: actions/checkout@v6
+        with:
+          repository: torvalds/linux
+          ref: 028ef9c96e96197026887c0f092424679298aae8
+          path: linux-lab
+          persist-credentials: false
+      - name: Build the disposable observer kernel
+        run: |
+          set -euo pipefail
+          sudo apt-get -o Acquire::Retries=3 update -qq
+          sudo apt-get install -y --no-install-recommends gcc make binutils flex bison bc libelf-dev libssl-dev dwarves
+          bash schedorigin/kernel.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: kernel-evidence
+          path: kernel-evidence
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kernel-images
+          path: kernel-images
+          retention-days: 3
+  diagnose:
+    needs: kernel
+    strategy:
+      fail-fast: false
+      matrix:
+        replica: [1, 2]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 26
+    env:
+      BPF_CLANG: clang-20
+      CARGO_INCREMENTAL: '0'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: Denny-Lin/scx
+          ref: 0bf0da8aae16474053fe8e782303be1a683be26a
+          path: scx
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: kernel-images
+          path: kernel-images
+      - name: Verify and build F and the readers
+        run: |
+          set -euo pipefail
+          test "$(git -C scx rev-parse HEAD)" = 0bf0da8aae16474053fe8e782303be1a683be26a
+          destination=scx/scheds/experimental/scx_lertick
+          diff -ru src "$destination/src"
+          for f in Cargo.toml build.rs LICENSE; do cmp "$f" "$destination/$f"; done
+          mkdir result
+          uname -mr | tee result/host-kernel
+          git rev-parse HEAD > result/experiment-sha
+          grep -x disabled /sys/kernel/sched_ext/state
+          test "$(nproc)" = 4
+          sudo apt-get -o Acquire::Retries=3 update -qq
+          sudo apt-get install -y --no-install-recommends clang-20 llvm-20 libclang-20-dev libelf-dev libbpf-dev libzstd-dev libcap-ng-dev pkg-config protobuf-compiler postgresql-18 postgresql-client-18 qemu-system-x86 busybox-static cpio
+          printf '%s\n' 'de552c3acc8bf143c64eebe98b71598ea794560786c3b19c4d5178fdd299f890  src/bpf/main.bpf.c' | sha256sum -c -
+          (cd scx && cargo build --release --locked -p scx_lertick)
+          mkdir -p bin/base
+          cp scx/target/release/scx_lertick bin/base/
+          sha256sum src/bpf/main.bpf.c bin/base/scx_lertick schedcost/{init,count.c,read.py} schedorigin/{kvm.sh,audit.py} schedstage/read.py irqenvelope/{patch.py,read.py} > result/hashes
+          cc -Wall -Wextra -Werror -O2 bench/snap.c -lbpf -o snap
+          python3 schedcost/read.py --selftest
+          python3 schedorigin/audit.py --selftest
+          python3 schedstage/read.py --selftest
+          bash -n schedorigin/kvm.sh
+          /usr/bin/busybox sh -n schedcost/init
+      - name: Repeat clean and observed PostgreSQL windows
+        env:
+          REPLICA: ${{ matrix.replica }}
+        run: bash schedorigin/kvm.sh "$REPLICA"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: irq-envelope-${{ matrix.replica }}
+          path: result
+          retention-days: 30

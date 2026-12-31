@@ -34,7 +34,12 @@ done
     gcc --version
     pahole --version
 } > kernel-evidence/toolchain
-python3 schedstage/patch.py
+case "${ORIGIN_EXTENSION:-stage}" in
+    stage) observer=schedstage/patch.py ;;
+    irqenvelope) observer=irqenvelope/patch.py ;;
+    *) exit 2 ;;
+esac
+python3 "$observer"
 git -C linux-lab add -N kernel/sched/{schedorigin.c,schedorigin.h}
 git -C linux-lab diff --check
 git -C linux-lab diff --name-only > kernel-evidence/changed-files
@@ -43,6 +48,9 @@ printf '%s\n' kernel/sched/{Makefile,core.c,ext.c,schedorigin.c,schedorigin.h} |
 git -C linux-lab diff > kernel-evidence/observer.diff
 sha256sum schedorigin/{patch.py,schedorigin.c,schedorigin.h,kernel.sh} \
     schedstage/patch.py > kernel-evidence/observer-hashes
+if test "$observer" = irqenvelope/patch.py; then
+    sha256sum "$observer" >> kernel-evidence/observer-hashes
+fi
 make -C linux-lab O="$out" -j"$(nproc)" prepare > kernel-evidence/prepare.log 2>&1 || {
     tail -100 kernel-evidence/prepare.log
     exit 1
