@@ -573,7 +573,17 @@ static __always_inline int probe_list_slot(struct task_struct *p,
 }''')
 
 
+def cpuslots(src):
+    init = src.index("s32 BPF_STRUCT_OPS_SLEEPABLE(lertick_init)")
+    hot, tail = src[:init], src[init:]
+    needle = "scx_bpf_nr_cpu_ids()"
+    if hot.count(needle) != 7 or tail.count(needle) != 1:
+        raise ValueError("unexpected CPU ID bound call sites")
+    return hot.replace(needle, "nr_cpu_slots") + tail
+
+
 variants = {
+    'cpuslots': cpuslots,
     'slotfirst': slotfirst,
     'loopwalk': loopwalk,
     'foundarg': foundarg, 'stackkey': stackkey, 'shiftarg': shiftarg, 'chargearg': chargearg, 'blockwalk': blockwalk, 'blockcall': blockcall, 'barrierreg': barrierreg, 'mapreuse': mapreuse,

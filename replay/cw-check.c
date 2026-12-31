@@ -83,6 +83,7 @@ struct task_struct {
 
 /* the stand-in's state */
 static u32 host_n;		/* nr_cpu_ids */
+static u32 host_cpu_slots;	/* loader's validated read-only CPU ID bound */
 static u64 host_now;		/* the clock */
 static u64 host_stats[LERTICK_NR_STATS];
 static struct cpumask host_online, host_possible;
@@ -392,6 +393,7 @@ static void *host_lookup(const void *map, u32 key);
 #define bpf_get_current_task_btf() host_current
 #define bpf_get_smp_processor_id() host_this
 #define scx_bpf_nr_cpu_ids() host_n
+#define nr_cpu_slots host_cpu_slots
 #define scx_bpf_task_cpu(p) ((p)->cpu)
 #define scx_bpf_pick_idle_cpu(m, flags) host_pick_idle(m)
 #define scx_bpf_kick_cpu(cpu, flags) host_kick((cpu), (flags))
@@ -498,6 +500,7 @@ static void reset(u32 n)
 	host_cs = calloc(n, sizeof(*host_cs));
 	CHECK(host_cs);
 	host_n	 = n;
+	host_cpu_slots = n;
 	host_now = T0;
 	for (c = 0; c < n; c++)
 		host_cs[c].h = T0;
