@@ -4,6 +4,7 @@ test -c /dev/kvm
 seconds=${PIN8_SECONDS:-6}
 select_compare=${PIN8_SELECT_COMPARISON:-0}
 offered=${PIN8_SELECT_OFFERED:-0}
+origin=${PIN8_SELECT_ORIGIN_PERIOD:-0}
 case "$select_compare" in
     0) ;;
     1) test "$*" = 'base current E' ;;
@@ -21,6 +22,11 @@ case "$seconds" in
     30) timeout_seconds=1450 ;;
     *) exit 2 ;;
 esac
+case "$origin" in
+    0) ;;
+    127|131) test "$offered" = 1 ;;
+    *) exit 2 ;;
+esac
 # Use a packaged guest kernel without installing or replacing the host kernel.
 mkdir -p rootfs/{etc,usr,bin,sys,dev,proc,root,tmp,var,run,arms} result
 cp /usr/bin/busybox rootfs/bin/
@@ -30,9 +36,13 @@ cc -static -O2 -Wall -Wextra -pthread guest/share.c -o rootfs/bin/share
 echo "$*" > rootfs/cases
 printf '%s\n' "$seconds" > rootfs/pg-seconds
 printf '%s\n' "$offered" > rootfs/select-offered
+printf '%s\n' "$origin" > rootfs/select-origin-period
 if test "$select_compare" -eq 1; then
     touch rootfs/select-comparison
     cc -static -O2 -Wall -Wextra -Werror schedcost/count.c -o rootfs/bin/sched-count
+    if test "$origin" != 0; then
+        sha256sum rootfs/bin/sched-count > result/observer-counter
+    fi
 fi
 if test "$offered" -eq 1; then
     cp schedselect/rate-samples.awk rootfs/rate-samples.awk
@@ -80,6 +90,10 @@ sudo -n timeout "$timeout_seconds" qemu-system-x86_64 -nodefaults -no-reboot -di
     -kernel "$kernel" -initrd boot.cpio.gz \
     -append 'console=ttyS0,115200 quiet panic=1' \
     | tr -d '\r' | tee result/serial.log | awk '/^MEASURE |^LATENCY |^tps = |^DONE |^SHARE-|^GUEST-|[Ii]nvalid|too large|error|Error|failed|panic|not found|denied/ {print;fflush()}'
+if test "$origin" != 0; then
+    counter_digest=$(cut -d' ' -f1 result/observer-counter)
+    grep -Fxq "ORIGIN-COUNTER $counter_digest  /bin/sched-count" result/serial.log
+fi
 awk -v seconds="$seconds" '
     /^PG-SECONDS / {
         profiles++

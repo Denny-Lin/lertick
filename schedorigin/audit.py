@@ -116,11 +116,11 @@ def check_clean(block):
     require(not re.search(r"^ORIGIN(?: |-)", block, re.M), "observer during clean run")
 
 
-def read_origin(serial, replica, digest):
+def read_origin(serial, replica, digest, width=4):
     period = (127, 131)[replica - 1]
     boot, *blocks = re.split(r"^MEASURE ", serial, flags=re.M)
     require(unique(boot, r"^ORIGIN-PERIOD (\d+)$") == str(period), "observer configuration")
-    for row, block in zip(windows(serial, replica, digest), blocks, strict=True):
+    for row, block in zip(windows(serial, replica, digest, width), blocks, strict=True):
         if row["phase"] == "counted":
             yield attribute(block, row, period)
         else:
@@ -219,11 +219,12 @@ def selftest():
 if __name__ == "__main__":
     if sys.argv[1:] == ["--selftest"]:
         selftest()
-    elif len(sys.argv) == 4:
-        rows = list(read_origin(Path(sys.argv[1]).read_text(), int(sys.argv[2]), sys.argv[3]))
+    elif len(sys.argv) in (4, 5):
+        width = int(sys.argv[4]) if len(sys.argv) == 5 else 4
+        rows = list(read_origin(Path(sys.argv[1]).read_text(), int(sys.argv[2]), sys.argv[3], width))
         require(len(rows) == 8, "expected eight observed windows")
         writer = csv.DictWriter(sys.stdout, rows[0].keys(), delimiter="\t", lineterminator="\n")
         writer.writeheader()
         writer.writerows(rows)
     else:
-        sys.exit("usage: audit.py SERIAL_LOG REPLICA F_SHA256 | --selftest")
+        sys.exit("usage: audit.py SERIAL_LOG REPLICA F_SHA256 [WIDTH] | --selftest")

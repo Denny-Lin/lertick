@@ -87,9 +87,15 @@ def rate_values(block, row, target, tps, tx, p99, p999, sample):
                 mean_lag_ms=avg, max_lag_ms=max_ms)
 
 
-def measurements(text, digest, seconds, offered=False):
+def measurements(text, digest, seconds, offered=False, observer_period=0):
     require(re.fullmatch("[0-9a-f]{64}", digest) and seconds in (6, 30), "build or duration")
     boot, *blocks = re.split(r"^MEASURE ", text, flags=re.M)
+    if observer_period:
+        require(offered and observer_period in (127, 131) and unique(
+            boot, r"^SELECT-ORIGIN-PERIOD (\d+)$") == str(observer_period), "observer protocol")
+    else:
+        require(not re.search(r"^(SELECT-ORIGIN-PERIOD|ORIGIN[ -]|COUNT[ -]|FILTER )",
+                              text, re.M), "observer records in clean run")
     for marker, expected in (
             ("PG-SECONDS", str(seconds)), ("SELECT-COMPARISON", "1"),
             ("POSSIBLE-CPUS", "0-7"), ("OBSERVER-PERIOD", "0")):
@@ -281,7 +287,9 @@ def selftest():
              "number of transactions skipped: 1 (0.001%)\ntps = 14000.000",
              "unexpected skipped transaction report"),
             ("RATE-LAG 42000 10 15", "RATE-LAG 42000 25 35", "schedule lag sample"),
-            ("RATE-LAG 42000 10 15", "RATE-LAG 41999 10 15", "schedule lag sample")):
+            ("RATE-LAG 42000 10 15", "RATE-LAG 41999 10 15", "schedule lag sample"),
+            ("PG-OFFERED 14000", "PG-OFFERED 14000\nSELECT-ORIGIN-PERIOD 127",
+             "observer records in clean run")):
         require(old in log, f"missing offered mutation anchor {old}")
         try:
             list(measurements(log.replace(old, new, 1), digest, 30, True))

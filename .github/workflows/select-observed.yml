@@ -1,8 +1,8 @@
-name: Compare wake placement at an offered PostgreSQL rate
+name: Attribute wake and dispatch moves at an offered rate
 on:
   push:
-    branches: ['bench/lertick-select-offered-1231']
-    paths: ['.github/workflows/select-offered.yml', 'pin8/init', 'pin8/kvm.sh', 'schedselect/*.py', 'schedselect/*.awk', 'schedselect/*.sh']
+    branches: ['bench/lertick-select-observed-1231']
+    paths: ['.github/workflows/select-observed.yml', 'pin8/init', 'pin8/kvm.sh', 'schedselect/*.py', 'schedselect/*.awk', 'schedselect/*.sh', 'schedcost/*.py', 'schedorigin/*.py', 'schedroute/*.py', 'schedlock/*.py']
 permissions:
   contents: read
   actions: read
@@ -34,7 +34,7 @@ jobs:
         with:
           name: kernel-images
           path: kernel-images
-          run-id: '52952905952'
+          run-id: '52950353792'
           github-token: ${{ github.token }}
       - name: Verify inputs and build the common F binary
         run: |
@@ -45,7 +45,7 @@ jobs:
           for f in Cargo.toml build.rs LICENSE; do cmp "$f" "scx/scheds/experimental/scx_lertick/$f"; done
           printf '%s\n' \
             'de552c3acc8bf143c64eebe98b71598ea794560786c3b19c4d5178fdd299f890  src/bpf/main.bpf.c' \
-            '7a668c71d6774149f4a507d19d0bc2563f6df31c3740e309bcb956b99ed3b818  kernel-images/kernel' \
+            'ee88c95345b2b42dcac3fb92cf799adcf2bc0ad5148007fb42991fc94d6aa45d  kernel-images/kernel' \
             'c5d027a9cbf96b383347e49b39a33029769934e07d4ece785bfa9850b12ff849  kernel-images/config' |
             sha256sum -c -
           grep -Fx disabled /sys/kernel/sched_ext/state
@@ -58,20 +58,32 @@ jobs:
           cp scx/target/release/scx_lertick bin/base/
           printf '%s\n' '592285a8669ad5927d928c5e396ddca519ebd2edf633028d6760cf7b9cbcdb03  bin/base/scx_lertick' | sha256sum -c -
           cc -Wall -Wextra -Werror -O2 bench/snap.c -lbpf -o snap
-          sha256sum src/bpf/main.bpf.c bin/base/scx_lertick pin8/{kvm.sh,init} schedselect/{read.py,rate-samples.awk,check-rate.sh} > result/hashes
+          sha256sum src/bpf/main.bpf.c bin/base/scx_lertick pin8/{kvm.sh,init} schedselect/{read.py,rate-samples.awk,check-rate.sh,observe.py} schedcost/{count.c,read.py} schedorigin/audit.py schedroute/read.py schedlock/read.py > result/hashes
           python3 schedselect/read.py --selftest
+          python3 schedcost/read.py --selftest
+          python3 schedorigin/audit.py --selftest
+          python3 schedroute/read.py --selftest
+          python3 schedlock/read.py --selftest
+          python3 schedselect/observe.py --selftest
           bash -n pin8/kvm.sh
           /usr/bin/busybox sh -n pin8/init
           /usr/bin/busybox sh schedselect/check-rate.sh
-      - name: Compare learned and fixed wake placement under offered load
+      - name: Observe learned and fixed wake placement at the same rate
+        env:
+          REPLICA: ${{ matrix.replica }}
         run: |
           set -euo pipefail
-          bash pin8/kvm.sh base current E
+          case "$REPLICA" in
+            1) period=127 ;;
+            2) period=131 ;;
+            *) exit 2 ;;
+          esac
+          PIN8_SELECT_ORIGIN_PERIOD="$period" bash pin8/kvm.sh base current E
           digest=$(sha256sum bin/base/scx_lertick | cut -d' ' -f1)
-          python3 schedselect/read.py result/serial.log "$digest" "$PIN8_SECONDS" --offered > result/windows.tsv
+          python3 schedselect/observe.py result/serial.log "$digest" "$period" result
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: select-offered-${{ matrix.replica }}
+          name: select-observed-${{ matrix.replica }}
           path: result
           retention-days: 30

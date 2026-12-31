@@ -91,6 +91,18 @@ if test "$offered" = 1; then
     echo "PG-OFFERED $target"
 fi
 i=0
+origin_period=0
+if test -r /select-origin-period; then origin_period=$(cat /select-origin-period); fi
+case "$origin_period" in
+    0) ;;
+    127|131)
+        test "$offered" = 1
+        observer=/sys/kernel/debug/sched_origin
+        grep -qx 'CLOCK 1' "$observer/stats"
+        sha256sum /bin/sched-count | sed 's/^/ORIGIN-COUNTER /'
+        echo "SELECT-ORIGIN-PERIOD $origin_period" ;;
+    *) exit 2 ;;
+esac
 case "$(cat /cases)" in
     'base move progress owner E')
         order='E base base base move progress base base owner move base base progress owner base base owner progress base base move owner base base progress move base E'
@@ -126,13 +138,18 @@ for tag in $order; do
         fi
         "$@" >loader 2>&1 &
         pid=$!
+        expected_seq=$((seq0 + 1))
         for try in $(seq 1 100); do
-            if grep -qx enabled "$s/state"; then break; fi
+            if grep -qx enabled "$s/state" &&
+               test "$(cat "$s/enable_seq")" -eq "$expected_seq"; then
+                break
+            fi
             kill -0 "$pid" || { tail -70 loader; exit 1; }
             sleep 0.1
         done
         grep -qx enabled "$s/state" || { tail -70 loader; exit 1; }
-        test "$(cat "$s/enable_seq")" -eq $((seq0+1))
+        test "$(cat "$s/enable_seq")" -eq "$expected_seq" ||
+            { echo "LOAD-NOT-READY enable_seq=$(cat "$s/enable_seq") expected=$expected_seq"; exit 1; }
     fi
     i=$((i+1))
     echo "MEASURE $i $tag"
@@ -174,9 +191,33 @@ for tag in $order; do
         snap > start
         if test "$select_compare" -eq 1; then cat "$s/root/events" > events0; fi
     fi
+    if test "$origin_period" != 0; then
+        test "$(cat "$observer/period")" -eq 0
+        wake_period=$origin_period
+        if test "$tag" = E; then wake_period=1; fi
+        echo "$wake_period" > "$observer/wake_period"
+        test "$(cat "$observer/wake_period")" -eq "$wake_period"
+        echo "ORIGIN-WAKE-PERIOD $wake_period"
+        sed 's/^/ORIGIN BEFORE /' "$observer/stats"
+        ctxt_before=$(awk '/^ctxt / {print $2}' /proc/stat)
+        wall_before=$(/bin/sched-count --clock)
+    fi
     head -1 /proc/stat > stat0
-    pg "$@" > summary
+    if test "$origin_period" = 0; then
+        pg "$@" > summary
+    else
+        SCHED_ORIGIN_PERIOD="$origin_period" /bin/sched-count counted \
+            taskset "$mask" /usr/bin/setpriv --reuid=1000 --regid=1000 --clear-groups \
+            pgbench -h /tmp/pg "$@" postgres > summary
+    fi
     head -1 /proc/stat > stat1
+    if test "$origin_period" != 0; then
+        wall_after=$(/bin/sched-count --clock)
+        ctxt_after=$(awk '/^ctxt / {print $2}' /proc/stat)
+        test "$(cat "$observer/period")" -eq 0
+        echo "ORIGIN-BOUNDS $ctxt_before $ctxt_after $wall_before $wall_after"
+        sed 's/^/ORIGIN AFTER /' "$observer/stats"
+    fi
     if test "$tag" != E; then
         snap > end
         cat start end
