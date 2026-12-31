@@ -507,7 +507,18 @@ out:
 }''')
 
 
+def emptyhint(src):
+    return replace(src, '''		p = scx_bpf_dsq_peek(dsq);
+		if (!p) {
+			n = scx_bpf_dsq_nr_queued(dsq);
+''', '''		p = scx_bpf_dsq_peek(dsq);
+		if (__builtin_expect(!p, 1)) {
+			n = scx_bpf_dsq_nr_queued(dsq);
+''')
+
+
 variants = {
+    'emptyhint': emptyhint,
     'loopwalk': loopwalk,
     'foundarg': foundarg, 'stackkey': stackkey, 'shiftarg': shiftarg, 'chargearg': chargearg, 'blockwalk': blockwalk, 'blockcall': blockcall, 'barrierreg': barrierreg, 'mapreuse': mapreuse,
     'snapshot': snapshot, 'prefwalk': prefwalk, 'wordloop': wordloop,
