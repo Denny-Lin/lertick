@@ -276,8 +276,9 @@ def selftest():
             ("tps = 14000.000", "tps = 13700.000", "offered TPS outside range"),
             ("tps = 14000.000", "tps = 14300.000", "offered TPS outside range"),
             ("actually processed: 420000", "actually processed: 430000", "offered TPS outside range"),
-            ("failed transactions: 0 (0.000%)\ntps = 14000.000",
-             "failed transactions: 0 (0.000%)\nnumber of transactions skipped: 1 (0.001%)\ntps = 14000.000",
+            ("number of transactions actually processed: 420000\ntps = 14000.000",
+             "number of transactions actually processed: 420000\n"
+             "number of transactions skipped: 1 (0.001%)\ntps = 14000.000",
              "unexpected skipped transaction report"),
             ("RATE-LAG 42000 10 15", "RATE-LAG 42000 25 35", "schedule lag sample"),
             ("RATE-LAG 42000 10 15", "RATE-LAG 41999 10 15", "schedule lag sample")):
