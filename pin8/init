@@ -35,16 +35,28 @@ case "$seconds" in
     *) exit 2 ;;
 esac
 echo "PG-SECONDS $seconds"
+pg_mask=0xf
+pg_list=0-3
+if test -f /pg-cpus; then
+    test "$(cat /sys/devices/system/cpu/possible)" = 0-7
+    case "$(cat /pg-cpus)" in
+        4) ;;
+        8) pg_mask=0xff; pg_list=0-7 ;;
+        *) exit 2 ;;
+    esac
+    echo "PG-MASK $pg_list"
+    echo "GUEST-POSSIBLE $(cat /sys/devices/system/cpu/possible)"
+fi
 export PATH=/usr/lib/postgresql/18/bin:/usr/bin:/bin LC_ALL=C HOME=/tmp/pg USER=lab
 mkdir pg
 chown 1000:1000 pg
 cd pg
 aspg() {
-    taskset 0xf /usr/bin/setpriv --reuid=1000 --regid=1000 --clear-groups "$@"
+    taskset "$pg_mask" /usr/bin/setpriv --reuid=1000 --regid=1000 --clear-groups "$@"
 }
 aspg initdb --no-sync --no-locale -A trust -D data
 aspg pg_ctl -D data -l serverlog -o '-k /tmp/pg -c listen_addresses= -c jit=off' -w start || { cat serverlog; exit 2; }
-grep -E 'Cpus_allowed_list:[[:space:]]+0-3$' /proc/"$(head -1 data/postmaster.pid)"/status
+grep -E "Cpus_allowed_list:[[:space:]]+$pg_list\$" /proc/"$(head -1 data/postmaster.pid)"/status
 pg() {
     aspg pgbench -h /tmp/pg "$@" postgres
 }
@@ -55,7 +67,7 @@ case "$(cat /cases)" in
     'base move progress owner E')
         order='E base base base move progress base base owner move base base progress owner base base owner progress base base move owner base base progress move base E'
         expected=28 ;;
-    'base snapshot E'|'base prefwalk E'|'base wordloop E'|'base splitwalk E'|'base departed E'|'base foundarg E'|'base stackkey E'|'base shiftarg E'|'base chargearg E'|'base blockwalk E'|'base blockcall E'|'base barrierreg E'|'base mapreuse E'|'base priorcpu E'|'base maskedsync E'|'base peekcount E')
+    'base snapshot E'|'base prefwalk E'|'base wordloop E'|'base splitwalk E'|'base departed E'|'base foundarg E'|'base stackkey E'|'base shiftarg E'|'base chargearg E'|'base blockwalk E'|'base blockcall E'|'base barrierreg E'|'base mapreuse E'|'base priorcpu E'|'base maskedsync E'|'base peekcount E'|'base dsqempty E')
         # Within each block, A/A followed by four balanced F/trial pairs.
         set -- $(cat /cases)
         trial=$2
@@ -85,13 +97,17 @@ for tag in $order; do
     echo "MEASURE $i $tag"
     if test "$tag" != E; then
         case "${trial:-}" in
-            priorcpu|maskedsync|peekcount)
+            priorcpu|maskedsync|peekcount|dsqempty)
                 live=$(sha256sum /proc/"$pid"/exe)
                 packaged=$(sha256sum /arms/"$tag"/scx_lertick)
                 test "${live%% *}" = "${packaged%% *}"
                 printf 'LIVE-BINARY %s %s\n' "$tag" "${live%% *}" ;;
         esac
         if test "${trial:-}" = peekcount; then sh /bin/verify-peekcount "$tag" loader; fi
+        if test "${trial:-}" = dsqempty; then
+            printf 'LOAD-SEQ %s %s\n' "$seq0" "$(cat "$s/enable_seq")"
+            sh /bin/verify-group "$tag" loader
+        fi
     fi
     pg -n -S -s 10 -c 16 -j 4 -T 2 > warm
     if test "$tag" != E; then snap > start; fi
@@ -116,6 +132,9 @@ for tag in $order; do
         grep -qx enabled "$s/state"
         cat "$s/root/events"
         test "$(cat "$s/enable_seq")" -eq $((seq0+1))
+        if test "${trial:-}" = dsqempty; then
+            printf 'LOAD-SEQ-END %s\n' "$(cat "$s/enable_seq")"
+        fi
         kill -INT "$pid"
         wait "$pid" || { tail -70 loader; exit 3; }
         tail -6 loader

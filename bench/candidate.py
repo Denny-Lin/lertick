@@ -476,6 +476,25 @@ def peekcount(src):
 		if (!p) {""")
 
 
+def dsqempty(src):
+    marker = '/*\n * Return the vtime of @dsq\'s head, zero if it has none,'
+    src = replace(src, marker, '''extern s32 scx_bpf_lab_group_register(u64 first, u32 count) __ksym __weak;
+extern bool scx_bpf_lab_group_empty(u64 first, u32 count) __ksym __weak;
+
+''' + marker)
+    marker = '\tif (fold_head(PREFERRED_DSQ(cpu), cpu, &best, &raw, &at, last, &whole))'
+    src = replace(src, marker, '''	/* A complete, empty group still supplies an empty head to weigh. */
+	if (cpus <= 64 && bpf_ksym_exists(scx_bpf_lab_group_empty) &&
+	    scx_bpf_lab_group_empty(PREFERRED_DSQ(0), cpus))
+		goto out;
+''' + marker)
+    marker = '\treturn 0;\n}\n\n/* Debug dump, printed by the kernel'
+    return replace(src, marker, '''	if (n <= 64 && bpf_ksym_exists(scx_bpf_lab_group_register) &&
+	    bpf_ksym_exists(scx_bpf_lab_group_empty))
+		return scx_bpf_lab_group_register(PREFERRED_DSQ(0), n);
+''' + marker)
+
+
 def maskedsync(src):
     marker = '/*\n * Selection picks the wakeup CPU.'
     rule = Path("maskedsync/selector.bpf.inc").read_text()
@@ -510,7 +529,7 @@ variants = {
     'snapshot': snapshot, 'prefwalk': prefwalk, 'wordloop': wordloop,
     'splitwalk': splitwalk, 'departed': departed, 'move': local_move, 'scan': scan,
     'progress': progress, 'owner': owner, 'priorcpu': priorcpu, 'maskedsync': maskedsync,
-    'peekcount': peekcount,
+    'peekcount': peekcount, 'dsqempty': dsqempty,
 }
 base = Path('base.c').read_bytes()
 if hashlib.sha256(base).hexdigest() != 'de552c3acc8bf143c64eebe98b71598ea794560786c3b19c4d5178fdd299f890':

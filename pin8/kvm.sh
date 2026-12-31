@@ -2,6 +2,11 @@
 set -euo pipefail
 test -c /dev/kvm
 seconds=${PIN8_SECONDS:-6}
+cpus=${PIN8_CPUS:-4}
+case "$cpus:$*" in
+    4:*|'8:base dsqempty E') ;;
+    *) exit 2 ;;
+esac
 case "$seconds" in
     6) timeout_seconds=750 ;;
     30) timeout_seconds=1450 ;;
@@ -29,7 +34,14 @@ bash half8/pack.sh
 cp pin8/init rootfs/init
 chmod 755 rootfs/init
 mkdir -p rootfs/boot
-if test "$*" = 'base peekcount E'; then
+if test "$*" = 'base dsqempty E'; then
+    printf '%s\n' "$cpus" > rootfs/pg-cpus
+    kernel=kernel-images/kernel
+    cp dsqempty/kfunc.sh rootfs/bin/verify-group
+    (cd kernel-images && sha256sum -c SHA256SUMS)
+    grep -Fxq 7.0.0-dsqempty kernel-images/release
+    cp kernel-images/config rootfs/boot/config-7.0.0-dsqempty
+elif test "$*" = 'base peekcount E'; then
     kernel=kernel-images/kernel
     cp peekcount/kfunc.sh rootfs/bin/verify-peekcount
     (cd kernel-images && sha256sum -c SHA256SUMS)

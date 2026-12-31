@@ -1,0 +1,122 @@
+name: Compare one preferred-queue empty observation
+on:
+  push:
+    branches: ['bench/lertick-dsq-empty-1231']
+    paths: ['.github/workflows/dsq-empty.yml', 'dsqempty/**', 'schedorigin/kernel.sh', 'bench/candidate.py', 'replay/**', 'repeat/**', 'pin8/**', 'guest/**']
+permissions:
+  contents: read
+jobs:
+  kernel:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: torvalds/linux
+          ref: 028ef9c96e96197026887c0f092424679298aae8
+          path: linux-lab
+          persist-credentials: false
+      - name: Check the userspace reader and build the disposable Linux kernel
+        run: |
+          set -euo pipefail
+          python3 -B dsqempty/read.py --selftest
+          sudo apt-get -o Acquire::Retries=3 update -qq
+          sudo apt-get install -y --no-install-recommends gcc make binutils flex bison bc libelf-dev libssl-dev dwarves
+          bash schedorigin/kernel.sh dsqempty
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: kernel-evidence
+          path: kernel-evidence
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kernel-images
+          path: kernel-images
+          retention-days: 3
+  paired:
+    needs: kernel
+    strategy:
+      fail-fast: false
+      matrix:
+        replica: [1, 2]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 52
+    env:
+      BPF_CLANG: clang-20
+      CARGO_INCREMENTAL: '0'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: Denny-Lin/scx
+          ref: 0bf0da8aae16474053fe8e782303be1a683be26a
+          path: scx
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: kernel-images
+          path: kernel-images
+      - name: Verify source and build F and the isolated trial
+        run: |
+          set -euo pipefail
+          mkdir result
+          git rev-parse HEAD > result/experiment-sha
+          uname -mr > result/host-kernel
+          grep -m 1 '^model name' /proc/cpuinfo > result/host-model
+          test "$(nproc)" -eq 4
+          grep -x disabled /sys/kernel/sched_ext/state
+          test "$(git -C scx rev-parse HEAD)" = 0bf0da8aae16474053fe8e782303be1a683be26a
+          destination=scx/scheds/experimental/scx_lertick
+          diff -ru src "$destination/src"
+          for f in Cargo.toml build.rs LICENSE; do cmp "$f" "$destination/$f"; done
+          printf '%s\n' 'de552c3acc8bf143c64eebe98b71598ea794560786c3b19c4d5178fdd299f890  src/bpf/main.bpf.c' | sha256sum -c -
+          sudo apt-get -o Acquire::Retries=3 update -qq
+          sudo apt-get install -y --no-install-recommends clang-20 llvm-20 libclang-20-dev libelf-dev libbpf-dev libzstd-dev libcap-ng-dev pkg-config protobuf-compiler postgresql-18 postgresql-client-18 qemu-system-x86 busybox-static cpio
+          cc -Wall -Wextra -Werror -O2 bench/snap.c -lbpf -o snap
+          bash repeat/build.sh dsqempty
+      - name: Check worker service and affinity changes before timed trials
+        run: |
+          set -euo pipefail
+          mkdir share-check
+          ln -s ../guest ../bin ../kernel-images ../dsqempty share-check/
+          cd share-check
+          bash guest/kvm.sh base dsqempty E
+          python3 guest/report.py result/serial.log --trial dsqempty > result/shares.tsv
+          test "$(wc -l < result/shares.tsv)" -eq 49
+          python3 dsqempty/read.py service result/serial.log ../result/hashes result/rebind-binary
+      - name: Compare read-only PG on CPUs 0–3 of eight
+        env:
+          PIN8_SECONDS: 30
+        run: |
+          set -euo pipefail
+          bash pin8/kvm.sh base dsqempty E
+          python3 dsqempty/read.py pg result/serial.log result/hashes 30 0-3 | tee result/summary.tsv
+      - name: Screen the same binaries with all eight guest CPUs allowed
+        env:
+          PIN8_CPUS: 8
+          PIN8_SECONDS: 6
+        run: |
+          set -euo pipefail
+          mkdir wide-check
+          ln -s ../guest ../bin ../kernel-images ../dsqempty ../pin8 ../half8 ../snap wide-check/
+          cd wide-check
+          bash pin8/kvm.sh base dsqempty E
+          python3 dsqempty/read.py pg result/serial.log ../result/hashes 6 0-7 | tee result/summary.tsv
+          cmp <(head -1 ../result/kernel) <(head -1 result/kernel)
+          cmp <(head -1 ../result/kernel) <(head -1 ../share-check/result/kernel)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dsqempty-${{ matrix.replica }}
+          path: |
+            result
+            share-check/result
+            wide-check/result
+          retention-days: 30

@@ -1,11 +1,16 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-only
 set -euo pipefail
+mode=${1:-peekcount}
+case "$mode" in
+    peekcount|dsqempty) ;;
+    *) exit 2 ;;
+esac
 test "$(git -C linux-lab rev-parse HEAD)" = 028ef9c96e96197026887c0f092424679298aae8
 test -z "$(git -C linux-lab status --porcelain)"
 mkdir kernel-evidence kernel-images
 out="$PWD/linux-build"
-export ARCH=x86_64 LOCALVERSION=-peekcount
+export ARCH=x86_64 LOCALVERSION=-"$mode"
 export KBUILD_BUILD_USER=lab KBUILD_BUILD_HOST=runner KBUILD_BUILD_VERSION=1
 export KBUILD_BUILD_TIMESTAMP='2026-12-31T00:00:00Z'
 make -C linux-lab O="$out" x86_64_defconfig
@@ -34,30 +39,69 @@ done
     gcc --version
     pahole --version
 } > kernel-evidence/toolchain
-python3 peekcount/patch.py
-sed -n '/^__bpf_kfunc struct task_struct \*scx_bpf_lab_peek_count(/,/^}/p' \
-    linux-lab/kernel/sched/ext.c > kernel-evidence/peekcount-helper.h
-cc -std=gnu11 -O2 -Wall -Wextra -Werror -Ikernel-evidence peekcount/helper-check.c -o helper-check
-./helper-check | tee kernel-evidence/helper-check.log
+if [ "$mode" = dsqempty ]; then
+    sed_flags=(
+        '/^static void lab_group_enqueue(/,/^}/p'
+        '/^static void lab_group_dequeue(/,/^}/p'
+        '/^__bpf_kfunc s32 scx_bpf_lab_group_register(/,/^}/p'
+        '/^__bpf_kfunc bool scx_bpf_lab_group_empty(/,/^}/p'
+    )
+    python3 dsqempty/kernel_patch.py
+    sed -n "${sed_flags[0]};${sed_flags[1]};${sed_flags[2]};${sed_flags[3]}" \
+        linux-lab/kernel/sched/ext.c > kernel-evidence/kernel-group.h
+    cc -std=gnu11 -O2 -Wall -Wextra -Werror -Ikernel-evidence \
+        dsqempty/group-check.c -o helper-check
+    ./helper-check | tee kernel-evidence/helper-check.log
+    mkdir kernel-evidence/group-fault
+    sed 's/atomic_inc_return(dsq->lab_nonempty);/(void)dsq;/' \
+        kernel-evidence/kernel-group.h > kernel-evidence/group-fault/kernel-group.h
+    cc -std=gnu11 -O2 -Ikernel-evidence/group-fault dsqempty/group-check.c \
+        -o group-fault
+    ulimit -c 0
+    rc=0
+    ./group-fault > kernel-evidence/group-fault.log 2>&1 || rc=$?
+    test "$rc" = 134
+    grep -F '!first->nr && !scx_bpf_lab_group_empty(FIRST, 2)' \
+        kernel-evidence/group-fault.log
+    printf '%s\n' include/linux/sched/ext.h kernel/sched/ext.c kernel/sched/ext_internal.h \
+        > kernel-evidence/expected-changes
+    sha256sum schedorigin/kernel.sh dsqempty/{kernel_patch.py,group-check.c} \
+        > kernel-evidence/helper-hashes
+else
+    python3 peekcount/patch.py
+    sed -n '/^__bpf_kfunc struct task_struct \*scx_bpf_lab_peek_count(/,/^}/p' \
+        linux-lab/kernel/sched/ext.c > kernel-evidence/peekcount-helper.h
+    cc -std=gnu11 -O2 -Wall -Wextra -Werror -Ikernel-evidence \
+        peekcount/helper-check.c -o helper-check
+    ./helper-check | tee kernel-evidence/helper-check.log
+    printf '%s\n' kernel/sched/ext.c > kernel-evidence/expected-changes
+    sha256sum schedorigin/kernel.sh peekcount/{patch.py,helper-check.c} \
+        > kernel-evidence/helper-hashes
+fi
 git -C linux-lab diff --check
 git -C linux-lab diff --name-only > kernel-evidence/changed-files
-grep -Fxq kernel/sched/ext.c kernel-evidence/changed-files
-test "$(wc -l < kernel-evidence/changed-files)" -eq 1
+cmp kernel-evidence/expected-changes kernel-evidence/changed-files
 git -C linux-lab diff > kernel-evidence/helper.diff
-sha256sum schedorigin/kernel.sh peekcount/{patch.py,helper-check.c} > kernel-evidence/helper-hashes
 make -C linux-lab O="$out" -j"$(nproc)" prepare > kernel-evidence/prepare.log 2>&1 || {
     tail -100 kernel-evidence/prepare.log
     exit 1
 }
 make -s -C linux-lab O="$out" kernelrelease > kernel-images/release
-grep -Fx '7.0.0-peekcount' kernel-images/release
+grep -Fx "7.0.0-$mode" kernel-images/release
 make -C linux-lab O="$out" -j"$(nproc)" bzImage > kernel-evidence/build.log 2>&1 || {
     tail -100 kernel-evidence/build.log
     exit 1
 }
 cmp "$out/include/config/kernel.release" kernel-images/release
 cmp "$cfg" kernel-images/config
-nm "$out/vmlinux" | awk '$3 == "scx_bpf_lab_peek_count" {print}' > kernel-evidence/helper-symbol
-test "$(wc -l < kernel-evidence/helper-symbol)" -eq 1
+if [ "$mode" = dsqempty ]; then
+    nm "$out/vmlinux" | awk '$3 ~ /^scx_bpf_lab_group_(register|empty)$/ {print}' \
+        > kernel-evidence/helper-symbol
+    test "$(wc -l < kernel-evidence/helper-symbol)" -eq 2
+else
+    nm "$out/vmlinux" | awk '$3 == "scx_bpf_lab_peek_count" {print}' \
+        > kernel-evidence/helper-symbol
+    test "$(wc -l < kernel-evidence/helper-symbol)" -eq 1
+fi
 cp "$out/arch/x86/boot/bzImage" kernel-images/kernel
 (cd kernel-images && sha256sum kernel config release > SHA256SUMS)

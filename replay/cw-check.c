@@ -97,6 +97,10 @@ static bool host_no_state;
 static bool host_log_heads;
 static int host_head_count;
 static u64 host_heads[SIM_CPUS + 3];
+static bool host_group_empty;
+static u32 host_group_calls;
+static u64 host_group_first;
+static u32 host_group_width;
 static u32 select_mode = LERTICK_SELECT_LEARN;
 static u64 slice_ns = Q;
 static u32 found_vtime;
@@ -432,6 +436,13 @@ static void bpf_iter_scx_dsq_destroy(struct bpf_iter_scx_dsq *it)
 {
 	it->id = SCX_DSQ_INVALID;
 }
+static bool __attribute__((unused)) scx_bpf_lab_group_empty(u64 first, u32 count)
+{
+	host_group_calls++;
+	host_group_first = first;
+	host_group_width = count;
+	return host_group_empty;
+}
 #include "cw-logic.h"
 
 _Static_assert(LIST_SLOTS + 1 == HOST_LISTS, "the stand-in's list DSQs");
@@ -501,6 +512,8 @@ static void reset(u32 n)
 	host_no_state = false;
 	host_log_heads = false;
 	host_head_count = 0;
+	host_group_empty = false;
+	host_group_calls = host_group_first = host_group_width = 0;
 	host_gets = host_puts = 0;
 	host_current	= NULL;
 	host_this	= 0;

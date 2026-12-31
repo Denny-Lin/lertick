@@ -28,6 +28,9 @@ for tag in base "$arm"; do
   if [ "$combined" -eq 1 ]; then
     bash peekcount/check.sh "replay-$tag/clean"
   fi
+  if [ "$tag" = dsqempty ]; then
+    bash dsqempty/check-replay.sh "replay-$tag/clean" result/group-replay
+  fi
   if [ "$arm" = foundarg ] || [ "$arm" = stackkey ] || [ "$arm" = mapreuse ]; then
     expected=2
     case "$tag" in foundarg) expected=1 ;; stackkey|mapreuse) expected=0 ;; esac

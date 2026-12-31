@@ -19,7 +19,15 @@ for tag in "$@"; do
 done
 
 mkdir -p rootfs/boot
-if test "$*" = 'base peekcount E'; then
+if test "$*" = 'base dsqempty E'; then
+    kernel=kernel-images/kernel
+    cp dsqempty/kfunc.sh rootfs/bin/verify-group
+    cc -static -O2 -Wall -Wextra -Werror dsqempty/rebind.c -o rootfs/bin/rebind
+    sha256sum rootfs/bin/rebind > result/rebind-binary
+    (cd kernel-images && sha256sum -c SHA256SUMS)
+    grep -Fxq 7.0.0-dsqempty kernel-images/release
+    cp kernel-images/config rootfs/boot/config-7.0.0-dsqempty
+elif test "$*" = 'base peekcount E'; then
     kernel=kernel-images/kernel
     cp peekcount/kfunc.sh rootfs/bin/verify-peekcount
     (cd kernel-images && sha256sum -c SHA256SUMS)
