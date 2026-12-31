@@ -11,6 +11,9 @@ on:
       pg-seconds:
         type: number
         default: 6
+      full-affinity:
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -55,11 +58,12 @@ jobs:
         run: bash repeat/build.sh "$TRIAL"
         env:
           TRIAL: ${{ matrix.arm }}
-      - name: PG paired on CPUs 0–3 of eight
+      - name: PG pairs in the eight-vCPU guest
         run: bash pin8/kvm.sh base "$TRIAL" E
         env:
           TRIAL: ${{ matrix.arm }}
           PIN8_SECONDS: ${{ inputs.pg-seconds }}
+          PIN8_FULL_AFFINITY: ${{ inputs.full-affinity && '1' || '0' }}
       - name: One to eight CPU worker masks in a fresh guest
         run: |
           set -euo pipefail

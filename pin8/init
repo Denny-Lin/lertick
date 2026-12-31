@@ -35,16 +35,28 @@ case "$seconds" in
     *) exit 2 ;;
 esac
 echo "PG-SECONDS $seconds"
+full=0
+if test -r /pg-full-affinity; then full=$(cat /pg-full-affinity); fi
+case "$full" in
+    0) mask=0xf; allowed=0-3 ;;
+    1)
+        test "$(cat /cases)" = 'base remotetie E'
+        test "$(cat /sys/devices/system/cpu/possible)" = 0-7
+        echo 'POSSIBLE-CPUS 0-7'
+        mask=0xff
+        allowed=0-7 ;;
+    *) exit 2 ;;
+esac
 export PATH=/usr/lib/postgresql/18/bin:/usr/bin:/bin LC_ALL=C HOME=/tmp/pg USER=lab
 mkdir pg
 chown 1000:1000 pg
 cd pg
 aspg() {
-    taskset 0xf /usr/bin/setpriv --reuid=1000 --regid=1000 --clear-groups "$@"
+    taskset "$mask" /usr/bin/setpriv --reuid=1000 --regid=1000 --clear-groups "$@"
 }
 aspg initdb --no-sync --no-locale -A trust -D data
 aspg pg_ctl -D data -l serverlog -o '-k /tmp/pg -c listen_addresses= -c jit=off' -w start || { cat serverlog; exit 2; }
-grep -E 'Cpus_allowed_list:[[:space:]]+0-3$' /proc/"$(head -1 data/postmaster.pid)"/status
+grep -E "^Cpus_allowed_list:[[:space:]]+$allowed$" /proc/"$(head -1 data/postmaster.pid)"/status
 pg() {
     aspg pgbench -h /tmp/pg "$@" postgres
 }
@@ -55,7 +67,7 @@ case "$(cat /cases)" in
     'base move progress owner E')
         order='E base base base move progress base base owner move base base progress owner base base owner progress base base move owner base base progress move base E'
         expected=28 ;;
-    'base snapshot E'|'base prefwalk E'|'base wordloop E'|'base splitwalk E'|'base departed E'|'base foundarg E'|'base stackkey E'|'base shiftarg E'|'base chargearg E'|'base blockwalk E'|'base blockcall E'|'base barrierreg E'|'base mapreuse E'|'base localdsq E'|'base loopwalk E')
+    'base snapshot E'|'base prefwalk E'|'base wordloop E'|'base splitwalk E'|'base departed E'|'base foundarg E'|'base stackkey E'|'base shiftarg E'|'base chargearg E'|'base blockwalk E'|'base blockcall E'|'base barrierreg E'|'base mapreuse E'|'base localdsq E'|'base loopwalk E'|'base remotetie E')
         # Within each block, A/A followed by four balanced F/trial pairs.
         set -- $(cat /cases)
         trial=$2
@@ -67,6 +79,7 @@ case "$(cat /cases)" in
         expected=32 ;;
     *) exit 2 ;;
 esac
+if test "${trial:-}" = remotetie; then test "$full" = 1; fi
 for tag in $order; do
     grep -qx disabled "$s/state"
     seq0=$(cat "$s/enable_seq")
@@ -85,7 +98,7 @@ for tag in $order; do
     echo "MEASURE $i $tag"
     if test "$tag" != E; then
         case "${trial:-}" in
-            localdsq|loopwalk)
+            localdsq|loopwalk|remotetie)
                 live=$(sha256sum /proc/"$pid"/exe)
                 packaged=$(sha256sum /arms/"$tag"/scx_lertick)
                 test "${live%% *}" = "${packaged%% *}"

@@ -2,6 +2,12 @@
 set -euo pipefail
 test -c /dev/kvm
 seconds=${PIN8_SECONDS:-6}
+full=${PIN8_FULL_AFFINITY:-0}
+case "$full" in
+    0) ;;
+    1) test "$*" = 'base remotetie E'; test "$seconds" = 30 ;;
+    *) exit 2 ;;
+esac
 case "$seconds" in
     6) timeout_seconds=750 ;;
     30) timeout_seconds=1450 ;;
@@ -15,6 +21,7 @@ chmod 755 rootfs/init
 cc -static -O2 -Wall -Wextra -pthread guest/share.c -o rootfs/bin/share
 echo "$*" > rootfs/cases
 printf '%s\n' "$seconds" > rootfs/pg-seconds
+printf '%s\n' "$full" > rootfs/pg-full-affinity
 for tag in "$@"; do
     [[ $tag != E ]] || continue
     exe=bin/$tag/scx_lertick
