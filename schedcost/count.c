@@ -7,6 +7,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/syscall.h>
@@ -71,6 +72,27 @@ static uint64_t now_ns(void)
 	if (clock_gettime(CLOCK_MONOTONIC, &now))
 		err(1, "monotonic clock");
 	return (uint64_t)now.tv_sec * 1000000000 + now.tv_nsec;
+}
+
+static void set_observer(const char *value)
+{
+	const char *path = "/sys/kernel/debug/sched_origin/period";
+	FILE *file = fopen(path, "w");
+	unsigned int observed;
+
+	if (!file)
+		err(1, "open scheduler observer");
+	if (fprintf(file, "%s\n", value) < 0)
+		err(1, "set scheduler observer period");
+	if (fclose(file))
+		err(1, "close scheduler observer control");
+	file = fopen(path, "r");
+	if (!file)
+		err(1, "read scheduler observer control");
+	if (fscanf(file, "%u", &observed) != 1 || observed != strtoul(value, NULL, 10))
+		errx(1, "scheduler observer period did not match");
+	if (fclose(file))
+		err(1, "close scheduler observer readback");
 }
 
 static void migration_filter(char *filter, size_t size, bool same_cpu)
@@ -152,6 +174,7 @@ int main(int argc, char **argv)
 	int fds[CPUS][EVENTS];
 	uint64_t begin = 0, end, ctxt0 = 0, ctxt1;
 	pid_t child, waited;
+	const char *observer = getenv("SCHED_ORIGIN_PERIOD");
 	bool counted;
 	int status;
 
@@ -167,12 +190,16 @@ int main(int argc, char **argv)
 	if (argc < 3 || (strcmp(argv[1], "clean") && strcmp(argv[1], "counted")))
 		errx(2, "usage: sched-count --hz|--clock | clean|counted command [argument ...]");
 	counted = !strcmp(argv[1], "counted");
+	if (observer && (!counted || (strcmp(observer, "127") && strcmp(observer, "131"))))
+		errx(2, "invalid observer mode");
 	if (counted) {
 		open_counters(fds);
 		begin = now_ns();
 		toggle(fds, true);
 		ctxt0 = context_switches();
 	}
+	if (observer)
+		set_observer(observer);
 	child = fork();
 	if (child < 0)
 		err(1, "fork workload");
@@ -185,6 +212,8 @@ int main(int argc, char **argv)
 	} while (waited < 0 && errno == EINTR);
 	if (waited < 0)
 		err(1, "wait for workload");
+	if (observer)
+		set_observer("0");
 	if (counted) {
 		ctxt1 = context_switches();
 		toggle(fds, false);

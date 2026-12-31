@@ -20,6 +20,14 @@ chmod 1777 /dev/shm /tmp
 mount -t bpf bpf /sys/fs/bpf
 mount -t cgroup2 cgroup2 /sys/fs/cgroup
 mount -t tracefs tracefs /sys/kernel/tracing
+observer=/sys/kernel/debug/sched_origin
+if test -r /origin-period; then
+    mount -t debugfs debugfs /sys/kernel/debug
+    test "$(cat "$observer/period")" -eq 0
+    grep -qx 'CLOCK 1' "$observer/stats"
+    observer_period=$(cat /origin-period)
+    echo "ORIGIN-PERIOD $observer_period"
+fi
 ln -s /run /var/run
 ln -s /proc/self/fd /dev/fd
 test "$(cat /sys/devices/system/cpu/online)" = 0-7
@@ -111,6 +119,16 @@ for phase in $phases; do
             snap > map-before
             cat "$s/root/events" > events-before
         fi
+        if test -n "${observer_period:-}" && test "$phase" = counted; then
+            test "$(cat "$observer/period")" -eq 0
+            wake_period=$observer_period
+            if test "$tag" = E; then wake_period=1; fi
+            echo "$wake_period" > "$observer/wake_period"
+            test "$(cat "$observer/wake_period")" -eq "$wake_period"
+            echo "ORIGIN-WAKE-PERIOD $wake_period"
+            sed 's/^/ORIGIN BEFORE /' "$observer/stats"
+            export SCHED_ORIGIN_PERIOD="$observer_period"
+        fi
         set -- /bin/sched-count "$phase" /tmp/enter-pg pgbench -h /tmp/pg \
             -n -S -s 10 -c 16 -j 4 -T 30 \
             -l --sampling-rate=0.10 --log-prefix="lat-$row" postgres
@@ -126,6 +144,11 @@ for phase in $phases; do
         else
             cat summary pg-err
             exit 4
+        fi
+        if test -n "${SCHED_ORIGIN_PERIOD:-}"; then
+            unset SCHED_ORIGIN_PERIOD
+            test "$(cat "$observer/period")" -eq 0
+            sed 's/^/ORIGIN AFTER /' "$observer/stats"
         fi
         if test "$tag" = F; then
             snap > map-after
