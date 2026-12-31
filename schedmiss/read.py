@@ -154,10 +154,10 @@ def selftest():
             (text.replace("2 1 30 10", "2 1 30 31"), "move observation clock")):
         rejected(lambda: snapshot(changed, "AFTER"), reason)
     for changed in (
-            text.replace("0 0 1 1", "0 0 1 0"),
-            text.replace("2 1 30 10", "2 1 31 10"),
-            text.replace("2 1 30 10", "2 2 30 10"),
-            text.replace("2 1 30 10", "3 1 30 10")):
+            text.replace("MISS 0 0 1 1 2 1 30 10", "MISS 0 0 1 0 2 1 30 10", 1),
+            text.replace("MISS 0 0 1 1 2 1 30 10", "MISS 0 0 1 1 2 1 31 10", 1),
+            text.replace("MISS 0 0 1 1 2 1 30 10", "MISS 0 0 1 1 2 2 30 10", 1),
+            text.replace("MISS 0 0 1 1 2 1 30 10", "MISS 0 0 1 1 3 1 30 10", 1)):
         rejected(lambda: split_window({}, snapshot(changed, "AFTER"), old, new),
                  "move partition cpu=0")
     rejected(lambda: split_window(data, {}, old, new), "cell removed")

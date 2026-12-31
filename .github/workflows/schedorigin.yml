@@ -5,39 +5,9 @@ on:
     paths: ['.github/workflows/schedorigin.yml', 'schedorigin/*.sh', 'schedorigin/*.c', 'schedorigin/*.h', 'schedorigin/*.py', 'schedroute/*.py', 'schedroute/*.c', 'schedlock/*.py', 'schedmiss/*.py', 'schedmiss/*.c', 'schedcost/init', 'schedcost/count.c']
 permissions:
   contents: read
+  actions: read
 jobs:
-  kernel:
-    runs-on: ubuntu-26.04
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - uses: actions/checkout@v6
-        with:
-          repository: torvalds/linux
-          ref: 028ef9c96e96197026887c0f092424679298aae8
-          path: linux-lab
-          persist-credentials: false
-      - name: Build the disposable observer kernel
-        run: |
-          set -euo pipefail
-          sudo apt-get -o Acquire::Retries=3 update -qq
-          sudo apt-get install -y --no-install-recommends gcc make binutils flex bison bc libelf-dev libssl-dev dwarves
-          bash schedorigin/kernel.sh
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: kernel-evidence
-          path: kernel-evidence
-          retention-days: 30
-      - uses: actions/upload-artifact@v4
-        with:
-          name: kernel-images
-          path: kernel-images
-          retention-days: 3
   diagnose:
-    needs: kernel
     strategy:
       fail-fast: false
       matrix:
@@ -62,14 +32,28 @@ jobs:
         with:
           name: kernel-images
           path: kernel-images
+          run-id: '52964399931'
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: kernel-evidence
+          path: previous-kernel
+          run-id: '52964399931'
+          github-token: ${{ github.token }}
       - name: Verify and build F and the readers
         run: |
           set -euo pipefail
+          test "$(head -1 previous-kernel/toolchain)" = 028ef9c96e96197026887c0f092424679298aae8
+          test "$(cat previous-kernel/miss-fault.rc)" = 71
+          grep -Fx 'move observation precedence passed' previous-kernel/miss-predicate.log
+          sha256sum -c previous-kernel/observer-hashes
+          (cd kernel-images && sha256sum -c SHA256SUMS)
           test "$(git -C scx rev-parse HEAD)" = 0bf0da8aae16474053fe8e782303be1a683be26a
           destination=scx/scheds/experimental/scx_lertick
           diff -ru src "$destination/src"
           for f in Cargo.toml build.rs LICENSE; do cmp "$f" "$destination/$f"; done
           mkdir result
+          cp kernel-images/SHA256SUMS result/previous-kernel-image
           uname -mr | tee result/host-kernel
           git rev-parse HEAD > result/experiment-sha
           grep -x disabled /sys/kernel/sched_ext/state
