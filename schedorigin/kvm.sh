@@ -43,4 +43,5 @@ digest=$(sha256sum bin/base/scx_lertick | cut -d' ' -f1)
 python3 schedcost/read.py result/serial.log "$replica" "$digest" > result/windows.tsv
 python3 schedorigin/audit.py result/serial.log "$replica" "$digest" > result/origin.tsv
 python3 schedroute/read.py result/serial.log "$replica" "$digest" > result/routes.tsv
-cat result/routes.tsv
+python3 schedlock/read.py result/serial.log "$replica" "$digest" > result/locks.tsv
+cat result/locks.tsv

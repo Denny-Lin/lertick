@@ -24,6 +24,7 @@ linux-lab/scripts/config --file "$cfg" \
   -e TTY -e SERIAL_8250 -e SERIAL_8250_CONSOLE
 make -C linux-lab O="$out" olddefconfig
 cp "$cfg" kernel-images/config
+grep -Fx '# CONFIG_SCHED_CORE is not set' "$cfg"
 for c in MODULES KVM_GUEST HAVE_PV_STEAL_CLOCK_GEN SCHED_CLASS_EXT BPF_SYSCALL BPF_JIT DEBUG_INFO_BTF \
     CGROUP_BPF BPF_EVENTS DYNAMIC_FTRACE_WITH_DIRECT_CALLS DEBUG_FS DEVTMPFS TMPFS RD_GZIP SYSVIPC UNIX \
     SERIAL_8250_CONSOLE; do
@@ -34,7 +35,7 @@ done
     gcc --version
     pahole --version
 } > kernel-evidence/toolchain
-python3 schedorigin/patch.py
+python3 schedlock/patch.py
 sed '/^#include <linux\//d' schedorigin/schedorigin.h > kernel-evidence/gate-header.h
 sed -n 's/^[[:blank:]]*struct origin_stamp origin = \(.*ORIGIN_DSQ.*\);$/\1/p' \
     linux-lab/kernel/sched/ext.c > kernel-evidence/gate-expression.h
@@ -57,7 +58,7 @@ printf '%s\n' kernel/sched/{Makefile,core.c,ext.c,schedorigin.c,schedorigin.h} |
     cmp - kernel-evidence/changed-files
 git -C linux-lab diff > kernel-evidence/observer.diff
 sha256sum schedorigin/{patch.py,schedorigin.c,schedorigin.h,kernel.sh} \
-    schedroute/gate.c > kernel-evidence/observer-hashes
+    schedroute/gate.c schedlock/patch.py > kernel-evidence/observer-hashes
 make -C linux-lab O="$out" -j"$(nproc)" prepare > kernel-evidence/prepare.log 2>&1 || {
     tail -100 kernel-evidence/prepare.log
     exit 1

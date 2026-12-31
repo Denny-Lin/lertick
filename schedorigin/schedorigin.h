@@ -42,11 +42,31 @@ struct origin_stamp {
 	bool selected;
 };
 
+enum origin_lock {
+	WAIT_SOURCE_RQ, WAIT_SOURCE_DSQ, WAIT_DEST_RQ, WAIT_DISPATCH_RQ, WAIT_LOCKS,
+};
+
+struct origin_lock_part {
+	struct origin_edge start;
+	u64 wall, steal;
+	bool seen, opened, valid;
+};
+
+struct origin_lock_trace {
+	struct origin_lock_part parts[WAIT_LOCKS];
+	bool sample;
+	int emitter;
+};
+
 extern u32 schedorigin_period;
 extern u32 schedorigin_wake_period;
 struct origin_stamp origin_begin_sample(enum origin_path path, u32 period);
 void origin_finish_sample(enum origin_path path, struct origin_stamp stamp);
 void origin_finish_move(enum origin_route route, struct origin_stamp stamp);
+void origin_lock_open(struct origin_lock_trace *trace, enum origin_lock part);
+void origin_lock_close(struct origin_lock_trace *trace, enum origin_lock part);
+void origin_finish_locks(enum origin_route route, struct origin_stamp stamp,
+			 const struct origin_lock_trace *trace);
 
 static inline struct origin_stamp origin_begin_period(enum origin_path path, u32 period)
 {

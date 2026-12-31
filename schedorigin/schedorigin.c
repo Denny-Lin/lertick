@@ -34,6 +34,7 @@ struct origin_stats {
 struct origin_cpu {
 	struct origin_stats path[ORIGIN_PATHS];
 	struct origin_stats moves[MOVE_ROUTES];
+	struct origin_stats locks[MOVE_ROUTES][WAIT_LOCKS];
 };
 
 static DEFINE_PER_CPU(struct origin_cpu, origin_cpus);
@@ -57,6 +58,13 @@ static const char *const move_names[] = {
 	[MOVE_REMOTE_SAME] = "remote_same",
 	[MOVE_EXTERNAL_TRANSFER] = "external_transfer",
 	[MOVE_EXTERNAL_SAME] = "external_same",
+};
+
+static const char *const lock_names[] = {
+	[WAIT_SOURCE_RQ] = "source_rq",
+	[WAIT_SOURCE_DSQ] = "source_dsq",
+	[WAIT_DEST_RQ] = "dest_rq",
+	[WAIT_DISPATCH_RQ] = "dispatch_rq",
 };
 
 static bool read_edge(int cpu, struct origin_edge *edge)
@@ -178,6 +186,67 @@ void origin_finish_move(enum origin_route route, struct origin_stamp stamp)
 		move->rejected++;
 }
 
+static bool same_entry_cpu(int cpu)
+{
+	return irqs_disabled() && !in_nmi() && cpu == raw_smp_processor_id();
+}
+
+void origin_lock_open(struct origin_lock_trace *trace, enum origin_lock part)
+{
+	struct origin_lock_part *slot = &trace->parts[part];
+
+	if (unlikely(slot->seen || !same_entry_cpu(trace->emitter))) {
+		atomic64_inc(&escaped);
+		return;
+	}
+	slot->seen = true;
+	if (trace->sample)
+		slot->opened = read_edge(trace->emitter, &slot->start);
+}
+
+void origin_lock_close(struct origin_lock_trace *trace, enum origin_lock part)
+{
+	struct origin_lock_part *slot = &trace->parts[part];
+	struct origin_edge end;
+
+	if (!slot->opened)
+		return;
+	if (unlikely(!same_entry_cpu(trace->emitter))) {
+		atomic64_inc(&escaped);
+		return;
+	}
+	slot->opened = false;
+	slot->valid = read_edge(trace->emitter, &end) &&
+		      elapsed(&slot->start, &end, &slot->wall, &slot->steal);
+}
+
+void origin_finish_locks(enum origin_route route, struct origin_stamp stamp,
+			 const struct origin_lock_trace *trace)
+{
+	struct origin_stats *out;
+	int k;
+
+	if (unlikely(!same_entry_cpu(trace->emitter))) {
+		atomic64_inc(&escaped);
+		return;
+	}
+	out = this_cpu_ptr(&origin_cpus)->locks[route];
+	for (k = 0; k < WAIT_LOCKS; k++) {
+		const struct origin_lock_part *p = &trace->parts[k];
+
+		if (!p->seen)
+			continue;
+		out[k].calls++;
+		if (!stamp.selected)
+			continue;
+		out[k].selected++;
+		if (!p->valid)
+			out[k].rejected++;
+		else
+			add_time(&out[k], p->wall, p->steal);
+	}
+}
+
 static void origin_copy_cpu(void *snapshots)
 {
 	struct origin_cpu *copy = snapshots;
@@ -189,7 +258,7 @@ static void origin_copy_cpu(void *snapshots)
 static int origin_show(struct seq_file *file, void *unused)
 {
 	struct origin_cpu *snapshots;
-	int cpu, path, kind;
+	int cpu, path, kind, lock;
 
 	(void)unused;
 	if (READ_ONCE(schedorigin_period))
@@ -220,6 +289,14 @@ static int origin_show(struct seq_file *file, void *unused)
 				   cpu, move_names[kind], p->calls, p->selected,
 				   p->accepted, p->rejected, p->wall_ns,
 				   p->steal_ns, p->active_ns);
+			for (lock = 0; lock < WAIT_LOCKS; lock++) {
+				p = &snapshots[cpu].locks[kind][lock];
+				seq_printf(file, "LOCK %d %s %s %llu %llu %llu %llu "
+					   "%llu %llu %llu\n", cpu, move_names[kind],
+					   lock_names[lock], p->calls, p->selected,
+					   p->accepted, p->rejected, p->wall_ns,
+					   p->steal_ns, p->active_ns);
+			}
 		}
 	}
 	cpus_read_unlock();
