@@ -1,0 +1,69 @@
+name: Check hardware counters in the Lertick test guest
+on:
+  push:
+    branches: ['bench/lertick-pmu-probe-1231']
+    paths: ['.github/workflows/pmu-probe.yml', 'pmuprobe/**']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        allocation: [1, 2]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: kernel-images
+          path: kernel-images
+          run-id: 53019316359
+          github-token: ${{ github.token }}
+      - name: Check the same counter settings on the host and guest
+        run: |
+          set -euo pipefail
+          mkdir result
+          git rev-parse HEAD > result/experiment-sha
+          uname -mr | tee result/host-kernel
+          grep -m 1 '^flags' /proc/cpuinfo | tee result/host-flags
+          test "$(nproc)" -eq 4
+          test -c /dev/kvm
+          printf '%s\n' \
+            '2a9dd1802396f55e3f4f484478e0d2401679c9fa9057b9dc87974a96a2879f46  kernel' \
+            'c5d027a9cbf96b383347e49b39a33029769934e07d4ece785bfa9850b12ff849  config' \
+            'df7c209f41b19201aa43065e57ebe1201d0decb1eeb59996825327938563664c  release' |
+            cmp - kernel-images/SHA256SUMS
+          (cd kernel-images && sha256sum -c SHA256SUMS)
+          grep -Fxq 7.0.0-schedorigin kernel-images/release
+          sha256sum kernel-images/{kernel,config,release} pmuprobe/* > result/sources
+          sudo apt-get -o Acquire::Retries=3 update -qq
+          sudo apt-get install -y --no-install-recommends gcc busybox-static cpio qemu-system-x86
+          mkdir -p rootfs/{bin,dev,proc,sys}
+          cp /usr/bin/busybox rootfs/bin/
+          install -m755 pmuprobe/init rootfs/init
+          cc -std=gnu11 -static -O2 -Wall -Wextra -Werror pmuprobe/probe.c -o rootfs/bin/probe
+          sha256sum rootfs/bin/probe > result/probe-sha
+          {
+            grep -x '0-3' /sys/devices/system/cpu/online | sed 's/^/PMU-CPUS /'
+            grep -m 1 '^model name' /proc/cpuinfo | sed 's/^[^:]*:[[:space:]]*/CPU-MODEL /'
+            awk '{print "PROBE-BINARY", $1}' result/probe-sha
+            sudo -n timeout 50s rootfs/bin/probe
+          } | tee result/host.log
+          (cd rootfs && find . -print0 | cpio --null -o -H newc | gzip -1) > boot.cpio.gz
+          sudo -n timeout --kill-after=3s 120s qemu-system-x86_64 \
+            -nodefaults -no-reboot -display none -monitor none -nic none -serial stdio \
+            -accel kvm -cpu host -smp 8 -m 2048 -kernel kernel-images/kernel \
+            -initrd boot.cpio.gz -append 'console=ttyS0,115200 quiet panic=1' 2>&1 |
+            tr -d '\r' | tee result/guest.log
+          python3 -B pmuprobe/read.py result/host.log result/guest.log result/probe-sha | tee result/summary.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pmu-probe-${{ matrix.allocation }}
+          path: result
+          retention-days: 30

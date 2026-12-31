@@ -1,0 +1,18 @@
+#!/bin/busybox sh
+set -eu
+set -o pipefail
+export PATH=/bin
+/bin/busybox --install -s /bin
+finish() {
+    echo "PMU-GUEST-EXIT $1"
+    poweroff -f
+}
+trap 'finish $?' EXIT
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+uname -mr | sed 's/^/KERNEL /'
+grep -x '0-7' /sys/devices/system/cpu/online | sed 's/^/PMU-CPUS /'
+grep -m 1 '^model name' /proc/cpuinfo | sed 's/^[^:]*:[[:space:]]*/CPU-MODEL /'
+grep -m 1 '^flags' /proc/cpuinfo
+sha256sum /bin/probe | awk '{ print "PROBE-BINARY", $1 }'
+/bin/probe
