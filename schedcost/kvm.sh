@@ -23,16 +23,26 @@ chmod 755 rootfs/init
 printf '%s\n' "$replica" > rootfs/replica
 pkg=$(apt-cache depends linux-image-generic | awk '/Depends: linux-image-7.*-generic$/ && !v++ {print $2}')
 [[ "$pkg" == linux-image-7.*-generic ]]
+release=${pkg#linux-image-}
 apt-get download "$pkg"
 dpkg-deb -x "$pkg"_*.deb linux
-kernels=(linux/boot/vmlinuz-*)
-test "${#kernels[@]}" -eq 1
-test -f "${kernels[0]}"
+config="linux/boot/config-$release"
+kernel="linux/boot/vmlinuz-$release"
+if ! test -r "$config"; then
+    modules="linux-modules-$release"
+    apt-get download "$modules"
+    dpkg-deb -x "$modules"_*.deb linux
+fi
+test -s "$kernel"
+test -s "$config"
+mkdir -p rootfs/boot
+cp "$config" rootfs/boot/
+cmp "$config" "rootfs/boot/config-$release"
 ( cd rootfs; find . -print0 | cpio --null -o -H newc | gzip -1 > ../boot.cpio.gz )
-sha256sum "${kernels[0]}" boot.cpio.gz > result/kernel-image
+sha256sum "$kernel" "$config" boot.cpio.gz > result/kernel-image
 sudo -n timeout --kill-after=10s 1000s qemu-system-x86_64 -nodefaults -no-reboot -display none \
     -serial stdio -monitor none -nic none -accel kvm -cpu host -smp 8 -m 4096 \
-    -kernel "${kernels[0]}" -initrd boot.cpio.gz \
+    -kernel "$kernel" -initrd boot.cpio.gz \
     -append 'console=ttyS0,115200 quiet panic=1' 2>&1 |
     tr -d '\r' | tee result/serial.log |
     awk '/^PROFILE |^KERNEL |^MEASURE |^tps = |^DONE |^COST-FINISHED|^GUEST-EXIT|error|Error|ERROR|panic|failed|denied/ {print;fflush()}'

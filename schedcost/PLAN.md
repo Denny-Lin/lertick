@@ -51,12 +51,13 @@ A clear rate change calls for identifying the origin of those extra
 events before proposing a policy change.
 
 Keep raw serial output, every before and after counter, per-CPU perf
-enabled/running times, exact executable and kernel hashes, and a parsed
-window table. Require the monotonic time enclosing the CPU snapshots
-to agree with completed transactions divided by reported TPS within
-25 ms below to 1.5 seconds above. This allows rounding and process
-startup or teardown. The counted interval must be within that envelope
-and cover the reported PG work to within 25 ms. Reject wrong duration,
+enabled/running times, exact executable, kernel and kernel-config
+hashes, and a parsed window table. Require the monotonic time enclosing
+the CPU snapshots to agree with completed transactions divided by
+reported TPS within 25 ms below to 1.5 seconds above. This allows
+rounding and process startup or teardown. The counted interval must
+be within that envelope and cover the reported PG work to within 25 ms.
+Reject wrong duration,
 load identity, failed transactions,
 missing or duplicate counters, counter reversal, less than 99.5% time
 running, schedule-count disagreement or incomplete teardown. Report F/E
