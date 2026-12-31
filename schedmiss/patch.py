@@ -130,13 +130,15 @@ text = once(text, """		if (this_rq != src_rq) {
 				locks->after_rq = observe_move_validation(p, src_dsq, src_rq,
 									  kit->cursor.priv);
 		}""")
-text = once(text, """	if (locks)
-		origin_lock_close(locks, WAIT_SOURCE_DSQ);
-	/*""", """	if (locks)
-		origin_lock_close(locks, WAIT_SOURCE_DSQ);
-	if (locks && locks->miss_seen)
+validation = """	/*
+	 * Did someone else get to it? @p could have already left $src_dsq, got
+	 * re-enqueud, or be in the process of being consumed by someone else.
+	 */
+	if (unlikely(p->scx.dsq != src_dsq ||"""
+text = once(text, validation, """	if (locks && locks->miss_seen)
 		locks->locked = observe_move_validation(p, src_dsq, src_rq, kit->cursor.priv);
-	/*""")
+
+""" + validation)
 text = once(text, """			.sample = origin.cpu >= 0,
 			.emitter = origin.emitter,""", """			.sample = origin.cpu >= 0,
 			.emitter = origin.emitter,
