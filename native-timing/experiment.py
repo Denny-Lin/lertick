@@ -166,7 +166,7 @@ def unique(pattern, body):
     return values[0]
 
 
-def read_window(path, label, arm, sequence, binaries):
+def read_window(path, label, arm, sequence, binaries, cost_reader=read_cost, kernel_probes=True):
     data = json.loads((path / f'{label}.json').read_text())
     pg, load, clock = (data[key] for key in ('pg', 'loader', 'clock'))
     require(data['arm'] == arm and load['seq'] == sequence, 'window identity')
@@ -204,10 +204,10 @@ def read_window(path, label, arm, sequence, binaries):
                   p999=samples[math.ceil(.999*len(samples))-1], system_us=diff[2]*scale,
                   steal_us=diff[7]*scale)
     require(result['p99'] > 0, 'invalid latency quantile')
-    if arm.endswith('T'):
+    if kernel_probes and arm.endswith('T'):
         result['kernel'] = read_trace((path / f'{label}.trace').read_text(), wall, tx)
     if arm == 'FT':
-        result['f'] = read_cost(data['before'], data['after'], tx)
+        result['f'] = cost_reader(data['before'], data['after'], tx)
     return result
 
 
