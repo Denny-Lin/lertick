@@ -1,0 +1,61 @@
+name: Check the bounded dispatch attempt loop
+on:
+  push:
+    branches: ['bench/lertick-dispatch-tries-1231']
+    paths: ['.github/workflows/retryloop.yml', 'retryloop/*.sh', 'retryloop/*.c', 'repeat/build.sh', 'bench/candidate.py', 'replay/**']
+permissions:
+  contents: read
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ['ubuntu-26.04', 'ubuntu-26.04-arm']
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 16
+    env:
+      BPF_CLANG: clang-20
+      CARGO_INCREMENTAL: 0
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: Denny-Lin/scx
+          ref: 0bf0da8aae16474053fe8e782303be1a683be26a
+          path: scx
+          persist-credentials: false
+      - name: Verify F source and install tools
+        run: |
+          set -euo pipefail
+          test "$(git -C scx rev-parse HEAD)" = 0bf0da8aae16474053fe8e782303be1a683be26a
+          destination=scx/scheds/experimental/scx_lertick
+          diff -ru src "$destination/src"
+          for f in Cargo.toml build.rs LICENSE; do cmp "$f" "$destination/$f"; done
+          mkdir result
+          uname -mr > result/platform
+          git rev-parse HEAD > result/experiment-sha
+          grep -x disabled /sys/kernel/sched_ext/state
+          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update -qq
+          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y --no-install-recommends clang-20 llvm-20 libclang-20-dev libelf-dev libbpf-dev libzstd-dev libcap-ng-dev pkg-config protobuf-compiler
+      - name: Build both versions and verify ordering and BPF call sites
+        run: |
+          bash repeat/build.sh retryloop
+          bash retryloop/check.sh
+      - name: Verify and briefly attach each exact loader
+        run: |
+          sudo -n env PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=bench python3 - <<'PY'
+          from run import loaded, save
+
+          for arm in ("base", "retryloop"):
+              with loaded(arm, arm + "-smoke") as (live, receipt):
+                  receipt["after"] = live()
+              save(arm + "-smoke", receipt)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: retryloop-${{ matrix.image }}
+          path: result
+          retention-days: 30

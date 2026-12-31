@@ -507,7 +507,15 @@ out:
 }''')
 
 
+def retryloop(src):
+    return replace(src, '\tbpf_for(i, 0, DISPATCH_TRIES) {', '''#ifdef __clang__
+#pragma clang loop unroll(disable)
+#endif
+	for (i = 0; i < DISPATCH_TRIES; i++) {''')
+
+
 variants = {
+    'retryloop': retryloop,
     'loopwalk': loopwalk,
     'foundarg': foundarg, 'stackkey': stackkey, 'shiftarg': shiftarg, 'chargearg': chargearg, 'blockwalk': blockwalk, 'blockcall': blockcall, 'barrierreg': barrierreg, 'mapreuse': mapreuse,
     'snapshot': snapshot, 'prefwalk': prefwalk, 'wordloop': wordloop,
