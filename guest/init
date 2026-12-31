@@ -28,9 +28,14 @@ test -r /sys/kernel/btf/vmlinux
 grep '^flags' /proc/cpuinfo | head -1 | grep -q 'hypervisor'
 set +x
 check_local=0
+check_rebind=0
 case "$(cat /cases)" in
     'base localdsq E'|'base loopwalk E'|'base slotfirst E') check_local=1 ;;
+    'base affcache E') check_local=1; check_rebind=1 ;;
 esac
+if test "$check_rebind" -eq 1; then
+    sha256sum /bin/rebind | sed 's/^/AFFINITY-TEST-BINARY /'
+fi
 for tag in $(cat /cases); do
     grep -qx disabled "$s/state"
     seq0=$(cat "$s/enable_seq")
@@ -59,6 +64,11 @@ for tag in $(cat /cases); do
             cat "$f"
         done
     done
+    if test "$check_rebind" -eq 1; then
+        echo "REBIND $tag"
+        timeout 20s rebind
+        echo "REBIND-DONE $tag"
+    fi
     if test "$tag" != E; then
         grep -qx enabled "$s/state"
         cat "$s/root/events"

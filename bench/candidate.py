@@ -573,7 +573,64 @@ static __always_inline int probe_list_slot(struct task_struct *p,
 }''')
 
 
+def affinity_cache(src):
+    src = replace(src, '\tu8   state; /* TASK_NEW, TASK_FRESH or TASK_IN */',
+                  '\tu8   state; /* TASK_NEW, TASK_FRESH or TASK_IN */\n'
+                  '\tu8   mask_list; /* memo for a live partial affinity list */')
+    src = replace(src, '\tstruct sel_learn sl;',
+                  '\tstruct sel_learn sl;\n\tu64  mask_word; /* exact mask for mask_list */')
+    src = replace(src, 'static u32 nr_possible;',
+                  'static u32 nr_possible;\nstatic bool cache_list_masks;')
+    src = replace(src, '/*\n * The CPU list @p waits with, as an ID:', '''/* A complete cpumask comparison fits in one 64-bit word here. */
+static __always_inline bool cacheable_list_masks(u32 n)
+{
+	return n && n <= 64 &&
+	       bpf_core_field_size(((struct cpumask *)0)->bits[0]) == sizeof(u64);
+}
+
+/*
+ * The CPU list @p waits with, as an ID:''')
+    src = replace(src, 'static __always_inline u32 list_of(struct task_struct *p, s32 cpu,\n'
+                       '\t\t\t\t   bool claim, bool *alone)\n{\n\tu32 id;',
+                  '''static __always_inline u32 list_of(struct task_struct *p, s32 cpu,
+				   struct task_ctx *tctx, bool claim, bool *alone)
+{
+	struct task_ctx *memo;
+	u64 mask = 0;
+	u32 id;''')
+    src = replace(src, '\tid = list_find(p, claim);\n\tif (id)\n\t\treturn id;',
+                  '''	/*
+	 * The rq lock keeps this mask stable through list_find(). A live
+	 * slot and all slots it passed are immutable. Keep the entire word,
+	 * including bits outside the active IDs that affect the probe start.
+	 */
+	memo = cache_list_masks ? tctx : NULL;
+	if (memo) {
+		mask = READ_ONCE(p->cpus_ptr->bits[0]);
+		if (memo->mask_list && memo->mask_word == mask)
+			return memo->mask_list;
+	}
+	id = list_find(p, claim);
+	if (id) {
+		if (memo) {
+			memo->mask_word = mask;
+			memo->mask_list = (u8)id;
+		}
+		return id;
+	}''')
+    src = replace(src, 'list_of(p, cpu, true, &alone)',
+                  'list_of(p, cpu, tctx, true, &alone)')
+    src = replace(src, 'list_of(prev, cpu, false, &alone)',
+                  'list_of(prev, cpu, NULL, false, &alone)')
+    src = replace(src, 'list_of(p, scx_bpf_task_cpu(p), true, &alone)',
+                  'list_of(p, scx_bpf_task_cpu(p), tctx, true, &alone)')
+    return replace(src, '\tpossible    = scx_bpf_get_possible_cpumask();',
+                   '\tcache_list_masks = cacheable_list_masks(n);\n'
+                   '\tpossible    = scx_bpf_get_possible_cpumask();')
+
+
 variants = {
+    'affcache': affinity_cache,
     'slotfirst': slotfirst,
     'loopwalk': loopwalk,
     'foundarg': foundarg, 'stackkey': stackkey, 'shiftarg': shiftarg, 'chargearg': chargearg, 'blockwalk': blockwalk, 'blockcall': blockcall, 'barrierreg': barrierreg, 'mapreuse': mapreuse,

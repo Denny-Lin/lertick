@@ -130,6 +130,8 @@ def main():
     outside_check(src, t + l)
     types = "\n".join(src[s:e].rstrip() + "\n" for s, e in t)
     logic = "\n".join(src[s:e].rstrip() + "\n" for s, e in l)
+    if "static __always_inline bool cacheable_list_masks(" in logic:
+        types = "#define REPLAY_AFFCACHE 1\n" + types
     order_check(logic)
     if logic.count("static __always_inline u32 shift_index(u32 id)") != 1:
         sys.exit("shift_index() not extracted once")

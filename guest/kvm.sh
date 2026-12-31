@@ -7,6 +7,10 @@ cp /usr/bin/busybox rootfs/bin/
 cp guest/init rootfs/init
 chmod 755 rootfs/init
 cc -static -O2 -Wall -Wextra -pthread guest/share.c -o rootfs/bin/share
+if test "$*" = 'base affcache E'; then
+    cc -static -O2 -Wall -Wextra -Werror affcache/rebind.c -o rootfs/bin/rebind
+    sha256sum rootfs/bin/rebind > result/rebind-binary
+fi
 echo "$*" > rootfs/cases
 for tag in "$@"; do
     [[ $tag != E ]] || continue
@@ -36,7 +40,7 @@ sudo -n timeout 750 qemu-system-x86_64 -nodefaults -no-reboot -display none \
     -serial stdio -monitor none -nic none -accel kvm -cpu host -smp 8 -m 4096 \
     -kernel linux/boot/vmlinuz* -initrd boot.cpio.gz \
     -append 'console=ttyS0,115200 quiet panic=1' \
-    | tr -d '\r' | tee result/serial.log | awk '/^WINDOW |^DONE |^SHARE-|^GUEST-|[Ii]nvalid|too large|error|Error|failed|panic|not found|denied/ {print;fflush()}'
+    | tr -d '\r' | tee result/serial.log | awk '/^WINDOW |^DONE |^SHARE-|^GUEST-|^REBIND|[Ii]nvalid|too large|error|Error|failed|panic|not found|denied/ {print;fflush()}'
 grep -qx SHARE-FINISHED result/serial.log
 grep -qx 'GUEST-EXIT 0' result/serial.log
 for tag in "$@"; do grep -qx "DONE $tag" result/serial.log; done

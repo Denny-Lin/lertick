@@ -65,11 +65,16 @@ jobs:
           set -euo pipefail
           mkdir share-check
           ln -s ../guest ../bin share-check/
+          if test "$TRIAL" = affcache; then ln -s ../affcache share-check/; fi
           cd share-check
           bash guest/kvm.sh base "$TRIAL" E
           python3 guest/report.py result/serial.log --trial "$TRIAL" > result/shares.tsv
           test "$(wc -l < result/shares.tsv)" -eq 49
           cat result/shares.tsv
+          if test "$TRIAL" = affcache; then
+            cd ..
+            python3 affcache/evidence.py result share-check/result
+          fi
         env:
           TRIAL: ${{ matrix.arm }}
       - uses: actions/upload-artifact@v4

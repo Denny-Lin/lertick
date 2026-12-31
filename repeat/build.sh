@@ -153,3 +153,6 @@ git -C scx diff -- scheds/experimental/scx_lertick > "result/$arm.diff"
 if [ "$arm" = slotfirst ]; then
   bash slotfirst/check.sh
 fi
+if [ "$arm" = affcache ]; then
+  bash affcache/check.sh
+fi

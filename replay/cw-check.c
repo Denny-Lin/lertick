@@ -285,6 +285,9 @@ static void read_barrier(void)
 }
 
 /* the cpumask kfuncs */
+#ifdef LOG_AFFINITY_CACHE
+static u32 host_compare_bits;
+#endif
 #define bpf_cpumask_test_cpu(c, m) test_cpu((c), (m))
 #define cast_mask(m) ((const struct cpumask *)(m))
 
@@ -306,6 +309,14 @@ static void bpf_cpumask_release(struct bpf_cpumask *m)
 static bool bpf_cpumask_equal(const struct cpumask *a,
 			      const struct cpumask *b)
 {
+#ifdef LOG_AFFINITY_CACHE
+	if (host_compare_bits != HOST_CPUS) {
+		CHECK(host_compare_bits > 0 && host_compare_bits <= 64);
+		u64 mask = UINT64_MAX >> (64 - host_compare_bits);
+
+		return (a->bits[0] & mask) == (b->bits[0] & mask);
+	}
+#endif
 	return !memcmp(a, b, sizeof(*a));
 }
 
@@ -414,6 +425,10 @@ static void *host_lookup(const void *map, u32 key);
 #define KERNEL_VERSION(x,y,z) ((x)*65536 + (y)*256 + (z))
 #define LINUX_KERNEL_VERSION KERNEL_VERSION(7,0,0)
 #define bpf_ksym_exists(name) 1
+#ifdef REPLAY_AFFCACHE
+static u32 host_mask_word_bytes;
+#define bpf_core_field_size(field) host_mask_word_bytes
+#endif
 struct bpf_iter_scx_dsq { u64 id; };
 static int bpf_iter_scx_dsq_new(struct bpf_iter_scx_dsq *it,u64 id,int flags)
 {
@@ -498,6 +513,13 @@ static void reset(u32 n)
 	host_cs = calloc(n, sizeof(*host_cs));
 	CHECK(host_cs);
 	host_n	 = n;
+#ifdef REPLAY_AFFCACHE
+	host_mask_word_bytes = sizeof(u64);
+	cache_list_masks = cacheable_list_masks(n);
+#endif
+#ifdef LOG_AFFINITY_CACHE
+	host_compare_bits = HOST_CPUS;
+#endif
 	host_now = T0;
 	for (c = 0; c < n; c++)
 		host_cs[c].h = T0;

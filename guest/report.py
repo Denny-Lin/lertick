@@ -17,11 +17,17 @@ elif sys.argv[2:] == ['--snapshot']:
     order = ['base', 'snapshot', 'E']
 else:
     require(len(sys.argv) == 4 and sys.argv[2] == '--trial' and
-            sys.argv[3] in ('snapshot', 'prefwalk', 'wordloop', 'splitwalk', 'departed', 'foundarg', 'stackkey', 'shiftarg', 'chargearg', 'blockwalk', 'blockcall', 'barrierreg', 'mapreuse', 'localdsq', 'loopwalk', 'slotfirst'), 'bad plan')
+            sys.argv[3] in ('snapshot', 'prefwalk', 'wordloop', 'splitwalk', 'departed', 'foundarg', 'stackkey', 'shiftarg', 'chargearg', 'blockwalk', 'blockcall', 'barrierreg', 'mapreuse', 'localdsq', 'loopwalk', 'slotfirst', 'affcache'), 'bad plan')
     order = ['base', sys.argv[3], 'E']
 cols='idx tid nice_set nice_read cpus aff_err nice_err ready_err clk_err state ready_ns wake_ns first_ns last_ns longest_ns tail_ns chunks ck_n ck_at_ns ck_chunks cpu_ns overshoot_ns flags'
 require(re.findall('^DONE (.+)$',s,re.M)==order,'completion')
 require(s.count('GUEST-EXIT ')==1 and s.count('SHARE-FINISHED')==1,'end markers')
+if order == ['base', 'affcache', 'E']:
+    rebind = [line for line in s.splitlines() if line.startswith('REBIND') or line.startswith('DONE ')]
+    expected_rebind = [line for arm in order for line in (
+        f'REBIND {arm}', *(f'REBIND-WORKER {i} 448' for i in range(4)),
+        f'REBIND-DONE {arm}', f'DONE {arm}')]
+    require(rebind == expected_rebind, 'affinity change coverage')
 weights={0:100,3:51,6:27}
 expected=[(a,n,m) for a in order for n in range(1,9) for m in ('equal','mixed')]
 print('arm\tallowed\tmode\tworkers\tmin_over_max_pct\tmax_gap_ms')
