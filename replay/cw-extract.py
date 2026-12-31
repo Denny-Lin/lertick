@@ -64,6 +64,15 @@ def order_check(logic):
     then slot_holds(), which reads the slot's mask; no mask read before."""
     a, b = span(logic, "__noinline u32 list_find(", "\n}", include_last=True)
     f = logic[a:b]
+    probe = "static __always_inline int probe_list_slot("
+    if probe in logic:
+        if (f.count("probe_list_slot(") != 2
+                or "probe_list_slot(p, want, start, claim)" not in f
+                or "probe_list_slot(p, want, id, claim)" not in f
+                or "s->mask" in f or "slot_holds(" in f):
+            sys.exit("list_find(): expected both ordered slot probes")
+        a, b = definition(logic, probe)
+        f = logic[a:b]
     try:
         i = f.index("if (st != SLOT_LIVE)")
         j = f.index("read_barrier();", i)

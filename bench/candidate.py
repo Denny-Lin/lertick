@@ -507,7 +507,74 @@ out:
 }''')
 
 
+def slotfirst(src):
+    introduction = "/*\n * The ID of @p's list of more than one CPU and not all:"
+    src = replace(src, introduction, '''/*
+ * Probe one slot. A live slot with a different mask allows the next
+ * probe (-1); every other result is final for this lookup.
+ */
+static __always_inline int probe_list_slot(struct task_struct *p,
+					  const struct cpumask *want,
+					  u32 id, u32 claim)
+{
+	struct list_slot *s = bpf_map_lookup_elem(&list_slots, &id);
+	u32 st;
+	int eq;
+
+	if (!s)
+		return 0;
+	st = READ_ONCE(s->state);
+	if (st == SLOT_FREE) {
+		if (!claim)
+			return 0;
+		if (__sync_val_compare_and_swap(&s->state, SLOT_FREE,
+						SLOT_CLAIMED) != SLOT_FREE)
+			return 0;
+		return list_publish(s, id, p) ? id : 0;
+	}
+	if (st != SLOT_LIVE)
+		return 0;
+	read_barrier();
+	eq = slot_holds(s, want);
+	if (eq < 0)
+		return 0;
+	if (eq)
+		return id;
+	return -1;
+}
+
+''' + introduction)
+    first = src.index('__noinline u32 list_find(')
+    end = src.index('\n}', first) + 2
+    return replace(src, src[first:end], '''__noinline u32 list_find(struct task_struct *p __arg_trusted, u32 claim)
+{
+	const struct cpumask *want;
+	u32 i, id, start;
+	int hit;
+
+	if (!p)
+		return 0;
+	want  = p->cpus_ptr;
+	start = want->bits[0] & 0xff;
+	if (!start || start > LIST_SLOTS)
+		start = 1;
+	hit = probe_list_slot(p, want, start, claim);
+	if (hit >= 0)
+		return hit;
+	bpf_for(i, 1, LIST_SLOTS) {
+		id = start + i;
+		if (id > LIST_SLOTS)
+			id -= LIST_SLOTS;
+		hit = probe_list_slot(p, want, id, claim);
+		if (hit >= 0)
+			return hit;
+	}
+	return 0;
+}''')
+
+
 variants = {
+    'slotfirst': slotfirst,
     'loopwalk': loopwalk,
     'foundarg': foundarg, 'stackkey': stackkey, 'shiftarg': shiftarg, 'chargearg': chargearg, 'blockwalk': blockwalk, 'blockcall': blockcall, 'barrierreg': barrierreg, 'mapreuse': mapreuse,
     'snapshot': snapshot, 'prefwalk': prefwalk, 'wordloop': wordloop,

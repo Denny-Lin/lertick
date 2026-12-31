@@ -447,6 +447,10 @@ _Static_assert(SEL_ORDER == 1, "two groups");
 static struct cpu_state *host_cs;	/* F's cpu_states, host_n of them */
 static struct list_slot host_slots[LIST_SLOTS + 1];
 
+#ifdef LOG_LIST_PROBES
+static bool host_log_slot_probes;
+static u32 host_slot_count, host_slot_probes[LIST_SLOTS];
+#endif
 
 static void *host_lookup(const void *map, u32 key)
 {
@@ -454,8 +458,15 @@ static void *host_lookup(const void *map, u32 key)
 		host_state_lookups++;
 		return !host_no_state && key < host_n ? &host_cs[key] : NULL;
 	}
-	if (map == &list_slots)
+	if (map == &list_slots) {
+#ifdef LOG_LIST_PROBES
+		if (host_log_slot_probes) {
+			CHECK(host_slot_count < LIST_SLOTS);
+			host_slot_probes[host_slot_count++] = key;
+		}
+#endif
 		return key <= LIST_SLOTS ? &host_slots[key] : NULL;
+	}
 	if (map == &list_alone)
 		return key == 0 ? &host_alone : NULL;
 	if (map == &found_vtime) {
