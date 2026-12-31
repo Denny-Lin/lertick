@@ -1,7 +1,8 @@
 # Validation
 
-The measurements below used one arm64 VM with 8 vCPUs and Linux 7.0
-before the final rebase.
+The original learning, fairness and EEVDF measurements used one arm64 VM
+with 8 vCPUs and Linux 7.0 before the final rebase. The direct GitHub
+runner comparison is reported separately below.
 
 ## Learned versus fixed wakeup choice
 
@@ -40,7 +41,7 @@ Fairness was checked in two ways:
   The lowest CPU time per `sched_ext` weight was at least 99.6% of the
   highest in every test.
 
-## Comparison with EEVDF
+## Comparison with EEVDF on the arm64 VM
 
 Each of these ran once against EEVDF:
 
@@ -57,3 +58,34 @@ Each of these ran once against EEVDF:
 - With 2,200 busy tasks pinned to two CPUs, a probe pinned to the same
   two took 1.5 s from launch to its first clock read against 0.2 s. Its
   longest gap between reads was 2.2 s against 3.3 s.
+
+## Direct four-vCPU GitHub comparison
+
+The unchanged `scx_lertick` base (F) ran in its default `learn` mode
+against EEVDF on two x86-64 GitHub-hosted Linux runners. PostgreSQL 18
+and pgbench could use all four runner vCPUs. Both arms used the same
+kernel on each runner, with `sched_ext`
+disabled for EEVDF. PostgreSQL used the read-only pgbench workload at
+scale 10, with 16 clients and four client threads.
+
+Each runner completed twelve adjacent 30-second F/EEVDF pairs, six in
+each order, plus three F/F and three EEVDF/EEVDF pairs. Latency came from
+a 10% sample of transactions. The table gives the median paired F/EEVDF
+log ratio converted to a percentage. The parenthetical count is the
+number of pairs in which F had the better result.
+
+| Kernel | Throughput | p99 | p99.9 |
+| --- | ---: | ---: | ---: |
+| `7.0.0-1021-aws` | −16.79% (0/12) | +14.91% (0/12) | +5.81% (3/12) |
+| `7.0.0-1024-azure` | −7.21% (0/12) | +3.89% (3/12) | −15.33% (12/12) |
+
+EEVDF won throughput in all 24 pairs. For p99, only the first runner had
+a result beyond same-arm variation with at least ten pairs in the same
+direction. For p99.9, only the second runner cleared this threshold,
+in favor of F. Neither tail metric met the threshold on both runners.
+[Workflow and raw results](https://github.com/Denny-Lin/lertick/actions/runs/53040765730).
+
+Earlier GitHub full-affinity tests ran eight QEMU/KVM guest vCPUs on
+four runner vCPUs. Those measurements cover an oversubscribed guest and
+are separate from the direct four-vCPU comparison above and the earlier
+arm64 VM results. [Nested guest comparison](https://github.com/Denny-Lin/lertick/actions/runs/52955806485).
