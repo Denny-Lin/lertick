@@ -12,6 +12,9 @@ for tag in base "$arm"; do
   cp "$tag.c" "$src"
   bash replay/run.sh "replay-$tag"
   bash replay/long.sh "$tag"
+  if [ "$arm" = localdsq ]; then
+    bash localdsq/check.sh "$tag"
+  fi
   cc -std=gnu11 -O2 -I"replay-$tag/clean" replay/members.c -o members
   ./members
   sed -n '/^static __always_inline bool head_key(/,/^}/p; /^__noinline u64 earliest_allowed(/,/^}/p' "$src" > head.h

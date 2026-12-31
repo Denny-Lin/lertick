@@ -55,7 +55,7 @@ case "$(cat /cases)" in
     'base move progress owner E')
         order='E base base base move progress base base owner move base base progress owner base base owner progress base base move owner base base progress move base E'
         expected=28 ;;
-    'base snapshot E'|'base prefwalk E'|'base wordloop E'|'base splitwalk E'|'base departed E'|'base foundarg E'|'base stackkey E'|'base shiftarg E'|'base chargearg E'|'base blockwalk E'|'base blockcall E'|'base barrierreg E'|'base mapreuse E')
+    'base snapshot E'|'base prefwalk E'|'base wordloop E'|'base splitwalk E'|'base departed E'|'base foundarg E'|'base stackkey E'|'base shiftarg E'|'base chargearg E'|'base blockwalk E'|'base blockcall E'|'base barrierreg E'|'base mapreuse E'|'base localdsq E')
         # Within each block, A/A followed by four balanced F/trial pairs.
         set -- $(cat /cases)
         trial=$2
@@ -83,6 +83,12 @@ for tag in $order; do
     fi
     i=$((i+1))
     echo "MEASURE $i $tag"
+    if test "${trial:-}" = localdsq && test "$tag" != E; then
+        live=$(sha256sum /proc/"$pid"/exe)
+        packaged=$(sha256sum /arms/"$tag"/scx_lertick)
+        test "${live%% *}" = "${packaged%% *}"
+        printf 'LIVE-BINARY %s %s\n' "$tag" "${live%% *}"
+    fi
     pg -n -S -s 10 -c 16 -j 4 -T 2 > warm
     if test "$tag" != E; then snap > start; fi
     head -1 /proc/stat > stat0

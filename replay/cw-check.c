@@ -39,6 +39,7 @@ enum { CK_DSQ_ID = 1, CK_TWICE, CK_ELIGIBLE, CK_MAP, CK_SLICE,
 #define MAX_T 16		/* tasks of a case */
 
 #define SCX_DSQ_INVALID (1ULL << 63)
+#define SCX_DSQ_LOCAL ((1ULL << 63) | 2)
 #define SCX_DSQ_LOCAL_ON ((1ULL << 63) | (1ULL << 62))
 #define SCX_TASK_QUEUED 1
 #define SCX_KICK_IDLE 1
@@ -121,6 +122,8 @@ static u32 kick_flags;
 struct hq { struct task_struct *t[MAX_Q]; int n; };
 static struct hq hq[NDSQ];
 static struct task_struct *moved_to[SIM_CPUS];
+static u64 host_move_target;
+static u32 host_move_calls;
 
 static int dsq_index(u64 id)
 {
@@ -216,8 +219,12 @@ static s32 scx_bpf_dsq_nr_queued(u64 id)
 /* the move to @target's local DSQ: @p, the head, leaves its DSQ */
 static bool host_take(struct task_struct *p, u64 target)
 {
-	u32 c = (u32)target;
+	u32 c;
 
+	CHECK(target == SCX_DSQ_LOCAL || (target >> 32) == (SCX_DSQ_LOCAL_ON >> 32));
+	c = target == SCX_DSQ_LOCAL ? host_this : (u32)target;
+	host_move_target = target;
+	host_move_calls++;
 	CHECK(c < SIM_CPUS && dsq_head(p->dsq) == p && !moved_to[c]);
 	CHECK_ID(CK_ELIGIBLE, test_cpu(c, p->cpus_ptr) &&
 				      test_cpu(c, &host_online));
@@ -491,6 +498,8 @@ static void reset(u32 n)
 	nr_possible = n;
 	memset(hq, 0, sizeof(hq));
 	memset(moved_to, 0, sizeof(moved_to));
+	host_move_target = SCX_DSQ_INVALID;
+	host_move_calls = 0;
 	memset(curr, 0, sizeof(curr));
 	memset(tasks, 0, sizeof(tasks));
 	memset(host_stats, 0, sizeof(host_stats));

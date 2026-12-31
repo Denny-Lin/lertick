@@ -455,11 +455,20 @@ out:
 	return moved;
 }''')
 
+def localdsq(src):
+    # These encodings resolve to the same DSQ on the executing CPU.
+    return replace(src, '''		return scx_bpf_dsq_move(BPF_FOR_EACH_ITER, p,
+					SCX_DSQ_LOCAL_ON | (u32)cpu, 0);''',
+                   '''		return scx_bpf_dsq_move(BPF_FOR_EACH_ITER, p,
+					(u32)cpu == bpf_get_smp_processor_id() ?
+					SCX_DSQ_LOCAL : SCX_DSQ_LOCAL_ON | (u32)cpu, 0);''')
+
+
 variants = {
     'foundarg': foundarg, 'stackkey': stackkey, 'shiftarg': shiftarg, 'chargearg': chargearg, 'blockwalk': blockwalk, 'blockcall': blockcall, 'barrierreg': barrierreg, 'mapreuse': mapreuse,
     'snapshot': snapshot, 'prefwalk': prefwalk, 'wordloop': wordloop,
     'splitwalk': splitwalk, 'departed': departed, 'move': local_move, 'scan': scan,
-    'progress': progress, 'owner': owner,
+    'progress': progress, 'owner': owner, 'localdsq': localdsq,
 }
 base = Path('base.c').read_bytes()
 if hashlib.sha256(base).hexdigest() != 'de552c3acc8bf143c64eebe98b71598ea794560786c3b19c4d5178fdd299f890':
