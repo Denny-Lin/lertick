@@ -155,6 +155,21 @@ check_load() {
     fi
 }
 
+wait_attached() {
+    expected_seq=$((seq + 1))
+    for attempt in $(seq 1 300); do
+        if grep -qx enabled "$s/state" &&
+           test "$(cat "$s/enable_seq")" -eq "$expected_seq"; then
+            return 0
+        fi
+        if ! kill -0 "$pid"; then break; fi
+        sleep 0.1
+    done
+    printf 'LOAD-NOT-READY state=%s enable_seq=%s expected=%s\n' \
+        "$(cat "$s/state")" "$(cat "$s/enable_seq")" "$expected_seq"
+    return 1
+}
+
 row=0
 order=$first
 for phase in $phases; do
@@ -166,11 +181,7 @@ for phase in $phases; do
         if test "$tag" = F; then
             "$base" --verbose > loader 2>&1 &
             pid=$!
-            for try in $(seq 1 100); do
-                grep -qx enabled "$s/state" && break
-                kill -0 "$pid" || { cat loader; exit 3; }
-                sleep 0.1
-            done
+            wait_attached || { cat loader; exit 3; }
             check_load || { cat loader; exit 3; }
             sha256sum /proc/"$pid"/exe | sed 's/^/LIVE-BINARY /'
         fi

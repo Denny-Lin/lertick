@@ -24,3 +24,11 @@ setup. It would leave the host scheduling history of individual lock
 holders unresolved.
 
 [Prior lock-width run](https://github.com/Denny-Lin/lertick/actions/runs/52981463754).
+
+The first allocation stopped during its second boot before any
+measurement of the fifth row. That did not yield a complete matched
+pair. Init now waits for enabled state and the expected enable sequence
+together before checking live argv and starting a workload. Linux v7.0
+can publish the new state before advancing the enable sequence. The
+original loader log lacks the values at the stop. Repeat both boots on
+the replacement allocation.
