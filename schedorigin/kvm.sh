@@ -42,4 +42,5 @@ grep -Fxq 'KERNEL 7.0.0-schedorigin x86_64' result/serial.log
 digest=$(sha256sum bin/base/scx_lertick | cut -d' ' -f1)
 python3 schedcost/read.py result/serial.log "$replica" "$digest" > result/windows.tsv
 python3 schedorigin/audit.py result/serial.log "$replica" "$digest" > result/origin.tsv
-cat result/origin.tsv
+python3 schedstage/read.py result/serial.log "$replica" "$digest" > result/callbacks.tsv
+cat result/callbacks.tsv

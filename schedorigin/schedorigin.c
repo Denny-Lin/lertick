@@ -44,6 +44,12 @@ static const char *const path_names[] = {
 	[ORIGIN_DSQ] = "remote_dsq",
 	[ORIGIN_CONSUME] = "remote_consume",
 	[ORIGIN_LOCAL] = "remote_local",
+	[ORIGIN_ENQUEUE_WAKE] = "enqueue_wake",
+	[ORIGIN_ENQUEUE_OTHER] = "enqueue_other",
+	[ORIGIN_DISPATCH] = "dispatch",
+	[ORIGIN_RUNNING] = "running",
+	[ORIGIN_STOPPING] = "stopping",
+	[ORIGIN_KICK_WORK] = "kick_work",
 };
 
 static bool read_edge(int cpu, struct origin_edge *edge)
@@ -156,8 +162,9 @@ static int origin_show(struct seq_file *file, void *unused)
 		for (path = 0; path < ORIGIN_PATHS; path++) {
 			const struct origin_stats *p = &snapshots[cpu].path[path];
 
-			seq_printf(file, "CPU %d %s %llu %llu %llu %llu %llu "
-				   "%llu %llu %llu %llu %llu\n", cpu, path_names[path],
+			seq_printf(file, "%s %d %s %llu %llu %llu %llu %llu "
+				   "%llu %llu %llu %llu %llu\n",
+				   path < ORIGIN_ENQUEUE_WAKE ? "CPU" : "OP", cpu, path_names[path],
 				   p->calls, p->unsafe, p->selected, p->accepted,
 				   p->rejected, p->wall_ns, p->steal_ns, p->active_ns,
 				   p->calibration, p->calibration_ns);

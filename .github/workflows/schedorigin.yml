@@ -1,8 +1,8 @@
-name: Measure wake selection and dispatch moves separately
+name: Measure Linux scheduler callback and deferred work costs
 on:
   push:
-    branches: ['bench/lertick-origin-cost-1231']
-    paths: ['.github/workflows/schedorigin.yml', 'schedorigin/*.sh', 'schedorigin/*.c', 'schedorigin/*.h', 'schedorigin/*.py', 'schedcost/init', 'schedcost/count.c']
+    branches: ['bench/lertick-callback-time-1231']
+    paths: ['.github/workflows/schedorigin.yml', 'schedorigin/*.sh', 'schedorigin/*.c', 'schedorigin/*.h', 'schedorigin/*.py', 'schedstage/*.py', 'schedcost/init', 'schedcost/count.c']
 permissions:
   contents: read
 jobs:
@@ -80,10 +80,11 @@ jobs:
           (cd scx && cargo build --release --locked -p scx_lertick)
           mkdir -p bin/base
           cp scx/target/release/scx_lertick bin/base/
-          sha256sum src/bpf/main.bpf.c bin/base/scx_lertick schedcost/{init,count.c,read.py} schedorigin/{kvm.sh,audit.py} > result/hashes
+          sha256sum src/bpf/main.bpf.c bin/base/scx_lertick schedcost/{init,count.c,read.py} schedorigin/{kvm.sh,audit.py} schedstage/read.py > result/hashes
           cc -Wall -Wextra -Werror -O2 bench/snap.c -lbpf -o snap
           python3 schedcost/read.py --selftest
           python3 schedorigin/audit.py --selftest
+          python3 schedstage/read.py --selftest
           bash -n schedorigin/kvm.sh
           /usr/bin/busybox sh -n schedcost/init
       - name: Repeat clean and observed PostgreSQL windows
