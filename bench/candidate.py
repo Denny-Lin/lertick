@@ -464,7 +464,51 @@ def localdsq(src):
 					SCX_DSQ_LOCAL : SCX_DSQ_LOCAL_ON | (u32)cpu, 0);''')
 
 
+def loopwalk(src):
+    first = src.index('static __always_inline void weigh_all(')
+    end = src.index('\n}', first) + 2
+    return replace(src, src[first:end], '''struct preferred_loop {
+	u64 best, raw, at;
+	s32 cpu;
+	bool last, whole;
+};
+
+static long preferred_loop_step(u64 i, void *data)
+{
+	struct preferred_loop *walk = data;
+
+	if (i == (u32)walk->cpu)
+		return 0;
+	return fold_head(PREFERRED_DSQ(i), walk->cpu, &walk->best, &walk->raw,
+			 &walk->at, walk->last, &walk->whole);
+}
+
+static __always_inline void weigh_all(struct scan *sc, u32 all, s32 cpu,
+				      u32 cpus)
+{
+	struct preferred_loop walk = { .best = PREFERRED_DSQ(cpu), .cpu = cpu,
+				       .last = sc->last, .whole = true };
+	u32 i;
+
+	if (sc->unsure)
+		return;
+	if (fold_head(walk.best, cpu, &walk.best, &walk.raw, &walk.at,
+		      walk.last, &walk.whole))
+		goto out;
+	/* On error the helper did not run the callback. */
+	if ((s32)bpf_loop(cpus, preferred_loop_step, &walk, 0) < 0) {
+		bpf_for(i, 0, cpus) {
+			if (preferred_loop_step(i, &walk))
+				break;
+		}
+	}
+out:
+	weigh_head(sc, walk.best, walk.raw, walk.at, all, cpu, walk.whole);
+}''')
+
+
 variants = {
+    'loopwalk': loopwalk,
     'foundarg': foundarg, 'stackkey': stackkey, 'shiftarg': shiftarg, 'chargearg': chargearg, 'blockwalk': blockwalk, 'blockcall': blockcall, 'barrierreg': barrierreg, 'mapreuse': mapreuse,
     'snapshot': snapshot, 'prefwalk': prefwalk, 'wordloop': wordloop,
     'splitwalk': splitwalk, 'departed': departed, 'move': local_move, 'scan': scan,

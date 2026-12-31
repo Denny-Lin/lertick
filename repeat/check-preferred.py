@@ -8,6 +8,8 @@ markers = ('struct scan {', 'static __always_inline void weigh_head(',
            'static __always_inline bool fold_head(')
 if 'struct preferred_heads {' in p:
     markers += ('struct preferred_heads {', '__noinline int preferred_block(')
+if 'struct preferred_loop {' in p:
+    markers += ('struct preferred_loop {', 'static long preferred_loop_step(')
 markers += ('static __always_inline void weigh_all(',)
 for marker in markers:
     if p.count(marker) != 1:

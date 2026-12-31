@@ -1,0 +1,38 @@
+name: Compare preferred queue loop implementations
+on:
+  push:
+    branches: ['bench/lertick-loop-walk-1231']
+    paths: ['.github/workflows/loopwalk.yml', 'loopwalk/*.h', 'loopwalk/*.sh', 'bench/candidate.py', 'repeat/*.c', 'repeat/*.py', 'replay/cw-*', 'replay/build.sh', 'pin8/init', 'guest/init', 'guest/report.py']
+permissions:
+  contents: read
+jobs:
+  order:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Compare actual head traversal and require the two faults to fail
+        run: bash loopwalk/check.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: loop-order
+          path: result
+          retention-days: 30
+  native:
+    needs: order
+    uses: ./.github/workflows/repeat.yml
+    with:
+      trials: '["loopwalk"]'
+  guest:
+    needs: order
+    strategy:
+      fail-fast: false
+      matrix:
+        replica: [1, 2]
+    uses: ./.github/workflows/repeat-guest.yml
+    with:
+      trials: '["loopwalk"]'
+      artifact-suffix: -${{ matrix.replica }}

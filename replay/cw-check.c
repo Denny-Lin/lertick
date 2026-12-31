@@ -438,6 +438,7 @@ static void bpf_iter_scx_dsq_destroy(struct bpf_iter_scx_dsq *it)
 {
 	it->id = SCX_DSQ_INVALID;
 }
+#include "cw-loop-host.h"
 #include "cw-logic.h"
 
 _Static_assert(LIST_SLOTS + 1 == HOST_LISTS, "the stand-in's list DSQs");

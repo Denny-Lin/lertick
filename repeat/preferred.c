@@ -8,6 +8,7 @@
 typedef uint32_t u32;
 typedef int32_t s32;
 typedef uint64_t u64;
+#include "../loopwalk/host.h"
 #undef __always_inline
 #define __always_inline inline
 #define __noinline

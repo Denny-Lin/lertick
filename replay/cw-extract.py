@@ -130,6 +130,9 @@ def main():
             # The bounded walk visits exactly the same remote queues.
             old = "\t\tif (fold_head(PREFERRED_DSQ(i), cpu"
             new = "\t\tif (false && fold_head(PREFERRED_DSQ(i), cpu"
+        if a.mutate == "skip-remote-pref" and not logic.count(old):
+            old = "\treturn fold_head(PREFERRED_DSQ(i), walk->cpu"
+            new = "\treturn false && fold_head(PREFERRED_DSQ(i), walk->cpu"
         if logic.count(old) != 1:
             sys.exit(f"mutant {a.mutate}: its text {logic.count(old)} times")
         logic = logic.replace(old, new)
