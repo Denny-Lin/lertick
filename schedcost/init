@@ -62,6 +62,17 @@ uname -mr | sed 's/^/KERNEL /'
 sha256sum "$base" | sed 's/^/F-BINARY /'
 sha256sum /bin/sched-count | sed 's/^/COUNTER-BINARY /'
 grep -qx disabled "$s/state"
+if test -f /pmu-lab; then
+    grep -m 1 '^model name' /proc/cpuinfo | sed 's/^[^:]*:[[:space:]]*/PMU-CPU-MODEL /'
+    if /bin/sched-count --pmu-check; then
+        echo 'PMU-READY available'
+    else
+        rc=$?
+        test "$rc" -eq 77 || exit "$rc"
+        echo 'PMU-READY unavailable'
+        exit 0
+    fi
+fi
 /tmp/enter-pg initdb --no-sync --no-locale -A trust -D data
 /tmp/enter-pg pg_ctl -D data -l server.log -o '-k /tmp/pg -c listen_addresses= -c jit=off' -w start ||
     { cat server.log; exit 2; }

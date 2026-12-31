@@ -74,6 +74,10 @@ static uint64_t now_ns(void)
 	return (uint64_t)now.tv_sec * 1000000000 + now.tv_nsec;
 }
 
+#ifdef PMU_LAB
+#include "../pmupg/counters.h"
+#endif
+
 static void set_observer(const char *value)
 {
 	const char *path = "/sys/kernel/debug/sched_origin/period";
@@ -177,6 +181,13 @@ int main(int argc, char **argv)
 	const char *observer = getenv("SCHED_ORIGIN_PERIOD");
 	bool counted;
 	int status;
+#ifdef PMU_LAB
+	int hardware[HW_CPUS][HW_EVENTS];
+	uint64_t hardware_begin = 0, hardware_end = 0;
+
+	if (argc == 2 && !strcmp(argv[1], "--pmu-check"))
+		return hw_probe();
+#endif
 
 	if (argc == 2 && !strcmp(argv[1], "--hz")) {
 		long hz = sysconf(_SC_CLK_TCK);
@@ -194,12 +205,22 @@ int main(int argc, char **argv)
 		errx(2, "invalid observer mode");
 	if (counted) {
 		open_counters(fds);
+#ifdef PMU_LAB
+		if (!hw_open(hardware))
+			errx(1, "hardware events disappeared after PMU preflight");
+#endif
 		begin = now_ns();
 		toggle(fds, true);
 		ctxt0 = context_switches();
 	}
 	if (observer)
 		set_observer(observer);
+#ifdef PMU_LAB
+	if (counted) {
+		hardware_begin = now_ns();
+		hw_toggle(hardware, true);
+	}
+#endif
 	child = fork();
 	if (child < 0)
 		err(1, "fork workload");
@@ -212,12 +233,21 @@ int main(int argc, char **argv)
 	} while (waited < 0 && errno == EINTR);
 	if (waited < 0)
 		err(1, "wait for workload");
+#ifdef PMU_LAB
+	if (counted) {
+		hw_toggle(hardware, false);
+		hardware_end = now_ns();
+	}
+#endif
 	if (observer)
 		set_observer("0");
 	if (counted) {
 		ctxt1 = context_switches();
 		toggle(fds, false);
 		end = now_ns();
+#ifdef PMU_LAB
+		hw_report(hardware, hardware_end - hardware_begin, "COUNT");
+#endif
 		report(fds);
 		printf("COUNT-INNER %" PRIu64 " %" PRIu64 "\n", ctxt0, ctxt1);
 		printf("COUNT-WALL %" PRIu64 "\n", end - begin);
