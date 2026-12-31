@@ -50,6 +50,27 @@ with similar rates calls for kernel CPU sampling in separate windows.
 A clear rate change calls for identifying the origin of those extra
 events before proposing a policy change.
 
+## Split the migration event
+
+The first complete run measured about 1.69 migration trace emissions
+per transaction on F and about 0.00003 on EEVDF. Count emissions whose
+origin and destination CPU differ separately from same-CPU emissions.
+Add the two filters as siblings of the unfiltered migration event in
+the same per-CPU perf group. Enable and disable the group as a unit.
+Require both buckets to reconcile with its unfiltered total within
+eight events per emitter CPU. The filters enumerate all eight online
+origin CPU IDs. Archive the signed and absolute totals of the
+residuals, and the largest absolute per-CPU residual. The tolerance
+permits a total absolute difference of up to 64 per window, which can
+matter for the rare EEVDF migration events.
+
+Repeat the same two-runner workload and clean/filtered pairing. If
+cross-CPU changes dominate, that establishes a consistent placement
+difference in this workload. The comparison does not price the
+migrations or assign them to a specific call site.
+
+## Evidence
+
 Keep raw serial output, every before and after counter, per-CPU perf
 enabled/running times, exact executable, kernel and kernel-config
 hashes, and a parsed window table. Require the monotonic time enclosing

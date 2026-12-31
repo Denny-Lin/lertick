@@ -18,9 +18,10 @@
 
 static const char *const names[] = {
 	"sched_waking", "sched_wakeup", "sched_wakeup_new", "sched_switch",
-	"sched_migrate_task",
+	"sched_migrate_task", "migrate_same_cpu", "migrate_changed_cpu",
 };
 enum { EVENTS = sizeof(names) / sizeof(names[0]) };
+enum { MIGRATE = EVENTS - 3, SAME_CPU, CHANGED_CPU };
 
 struct reading {
 	uint64_t value;
@@ -72,26 +73,50 @@ static uint64_t now_ns(void)
 	return (uint64_t)now.tv_sec * 1000000000 + now.tv_nsec;
 }
 
+static void migration_filter(char *filter, size_t size, bool same_cpu)
+{
+	size_t used = 0;
+
+	for (int cpu = 0; cpu < CPUS; cpu++) {
+		int n = snprintf(filter + used, size - used,
+				 "%s(orig_cpu == %d && dest_cpu %s %d)", cpu ? " || " : "",
+				 cpu, same_cpu ? "==" : "!=", cpu);
+
+		if (n < 0 || (size_t)n >= size - used)
+			errx(1, "migration filter length");
+		used += n;
+	}
+}
+
 static void open_counters(int fds[CPUS][EVENTS])
 {
 	for (size_t i = 0; i < EVENTS; i++) {
+		bool split = i == SAME_CPU || i == CHANGED_CPU;
+		char filter[512];
 		struct perf_event_attr attr = {
 			.type = PERF_TYPE_TRACEPOINT,
 			.size = sizeof(attr),
-			.config = tracepoint_id(names[i]),
-			.disabled = 1,
+			.config = tracepoint_id(names[split ? MIGRATE : i]),
+			.disabled = !split,
 			.read_format = PERF_FORMAT_TOTAL_TIME_ENABLED |
 				       PERF_FORMAT_TOTAL_TIME_RUNNING,
 		};
 
+		if (split)
+			migration_filter(filter, sizeof(filter), i == SAME_CPU);
 		for (int cpu = 0; cpu < CPUS; cpu++) {
-			int fd = syscall(SYS_perf_event_open, &attr, -1, cpu, -1,
+			int leader = split ? fds[cpu][MIGRATE] : -1;
+			int fd = syscall(SYS_perf_event_open, &attr, -1, cpu, leader,
 					 PERF_FLAG_FD_CLOEXEC);
 
 			if (fd < 0)
 				err(1, "open %s on CPU %d", names[i], cpu);
+			if (split && ioctl(fd, PERF_EVENT_IOC_SET_FILTER, filter))
+				err(1, "filter %s on CPU %d", names[i], cpu);
 			fds[cpu][i] = fd;
 		}
+		if (split)
+			printf("FILTER %s %s\n", names[i], filter);
 	}
 }
 
@@ -100,8 +125,8 @@ static void toggle(int fds[CPUS][EVENTS], bool enable)
 	unsigned long action = enable ? PERF_EVENT_IOC_ENABLE : PERF_EVENT_IOC_DISABLE;
 
 	for (int cpu = 0; cpu < CPUS; cpu++)
-		for (size_t i = 0; i < EVENTS; i++)
-			if (ioctl(fds[cpu][i], action, 0))
+		for (size_t i = 0; i <= MIGRATE; i++)
+			if (ioctl(fds[cpu][i], action, i == MIGRATE ? PERF_IOC_FLAG_GROUP : 0))
 				err(1, "%s %s on CPU %d", enable ? "enable" : "disable",
 				    names[i], cpu);
 }
@@ -116,8 +141,9 @@ static void report(int fds[CPUS][EVENTS])
 				errx(1, "incomplete count for %s on CPU %d", names[i], cpu);
 			printf("COUNT %d %s %" PRIu64 " %" PRIu64 " %" PRIu64 "\n",
 			       cpu, names[i], r.value, r.enabled, r.running);
-			close(fds[cpu][i]);
 		}
+		for (size_t i = EVENTS; i > 0; i--)
+			close(fds[cpu][i - 1]);
 	}
 }
 

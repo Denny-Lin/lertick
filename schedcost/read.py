@@ -8,7 +8,7 @@ import sys
 
 
 NAMES = ("sched_waking", "sched_wakeup", "sched_wakeup_new", "sched_switch",
-         "sched_migrate_task")
+         "sched_migrate_task", "migrate_same_cpu", "migrate_changed_cpu")
 ORDERS = ("F E E F F E E F", "E F F E E F F E")
 CPU_KEYS = {"cpu", "ctxt", *(f"cpu{i}" for i in range(8))}
 CGROUP_KEYS = {"usage_usec", "user_usec", "system_usec"}
@@ -84,8 +84,14 @@ def snapshots(text, hz, tx):
 
 def trace_counts(text, phase, tx, outer0, outer1, pg_seconds, window_ns):
     if phase == "clean":
-        require(not re.search(r"^COUNT(?: |-)", text, re.M), "count in clean window")
+        require(not re.search(r"^(?:COUNT(?: |-)|FILTER )", text, re.M),
+                "count in clean window")
         return {}
+
+    for label, relation in (("migrate_same_cpu", "=="), ("migrate_changed_cpu", "!=")):
+        expression = " || ".join(f"(orig_cpu == {cpu} && dest_cpu {relation} {cpu})"
+                                  for cpu in range(8))
+        require(unique(text, rf"^FILTER {label} (.+)$") == expression, "migration filter")
 
     def record(fields):
         cpu, name, count, enabled, running = fields
@@ -111,6 +117,16 @@ def trace_counts(text, phase, tx, outer0, outer1, pg_seconds, window_ns):
             switches > 0, "sched_switch count outside ctxt brackets")
     require(all(result[name + "_tx"] > 0 for name in
                 ("sched_waking", "sched_wakeup", "sched_wakeup_new")), "empty wake counts")
+    residuals = []
+    for cpu in range(8):
+        total, same, changed = (counters[cpu, name][0] for name in
+                                ("sched_migrate_task", "migrate_same_cpu", "migrate_changed_cpu"))
+        residual = total - same - changed
+        require(abs(residual) <= 8, f"migration filters do not reconcile on CPU {cpu}")
+        residuals.append(residual)
+    result["migration_residual_events"] = sum(residuals)
+    result["migration_abs_residual_events"] = sum(abs(r) for r in residuals)
+    result["migration_max_abs_cpu_residual"] = max(map(abs, residuals))
     result["min_fraction_running"] = min(r / e for _, e, r in counters.values())
     return result
 
@@ -249,8 +265,8 @@ def fixture(replica, digest):
         "SELECT_CPU_FALLBACK", "DISPATCH_LOCAL_DSQ_OFFLINE", "DISPATCH_KEEP_LAST",
         "ENQ_SKIP_EXITING", "ENQ_SKIP_MIGRATION_DISABLED", "REFILL_SLICE_DFL",
         "BYPASS_DURATION", "BYPASS_DISPATCH", "BYPASS_ACTIVATE")
-    perf_events = ("sched_waking", "sched_wakeup", "sched_wakeup_new",
-                   "sched_switch", "sched_migrate_task")
+    perf_events = ("sched_waking", "sched_wakeup", "sched_wakeup_new", "sched_switch",
+                   "sched_migrate_task", "migrate_same_cpu", "migrate_changed_cpu")
     seq = 40
     for i, item in enumerate(order, 1):
         phase, arm = item.split()
@@ -276,10 +292,16 @@ def fixture(replica, digest):
                      "EXIT: unregistered from user space"]
         if phase == "counted":
             rows += ["COUNT-WALL 30800000000", "COUNT-INNER 1100 12900"]
+            rows += [f"FILTER migrate_{name}_cpu " + " || ".join(
+                f"(orig_cpu == {cpu} && dest_cpu {op} {cpu})" for cpu in range(8))
+                for name, op in (("same", "=="), ("changed", "!="))]
+            rates = {"sched_migrate_task": 1000, "migrate_same_cpu": 150,
+                     "migrate_changed_cpu": 850}
             for c in range(8):
+                rates["sched_switch"] = 1200 if c < 4 else 1800
                 for event in perf_events:
-                    hits = (1200 if c < 4 else 1800) if event == "sched_switch" else 900
-                    rows.append(f"COUNT {c} {event} {hits} 30798000000 30798000000")
+                    rows.append(f"COUNT {c} {event} {rates.get(event, 900)} "
+                                "30798000000 30798000000")
         rows += ["duration: 30 s", "transaction type: <builtin: select only>",
                  "scaling factor: 10", "number of clients: 16", "number of threads: 4",
                  "number of transactions actually processed: 12000",
@@ -305,7 +327,20 @@ def selftest():
         counted = rows[8 if replica == 1 else 0]
         require(counted["sched_switch_tx"] == 1 and counted["sched_switch_pgmask_tx"] == .4,
                 "guest and PG-mask switch counts")
+        require(counted["migrate_changed_cpu_tx"] == 6800 / 12000 and
+                counted["migrate_same_cpu_tx"] == 1200 / 12000 and
+                counted["migrate_changed_cpu_pgmask_tx"] == 3400 / 12000 and
+                counted["migrate_same_cpu_pgmask_tx"] == 600 / 12000 and
+                counted["sched_migrate_task_pgmask_tx"] == 4000 / 12000 and
+                counted["migration_abs_residual_events"] == 0,
+                "migration partition rates")
     serial = fixture(1, digest)
+    for n, want in ((142, 8), (158, -8)):
+        edge = serial.replace("COUNT 0 migrate_same_cpu 150", f"COUNT 0 migrate_same_cpu {n}", 1)
+        row = list(windows(edge, 1, digest))[8]
+        require(row["migration_residual_events"] == want and
+                row["migration_abs_residual_events"] == abs(want) and
+                row["migration_max_abs_cpu_residual"] == abs(want), "migration residual boundary")
     edits = (
             ("LOAD-SEQ 40 41", "LOAD-SEQ 40 40", "load sequence"),
             ("LIVE-BINARY a", "LIVE-BINARY b", "loaded binary digest"),
@@ -315,6 +350,12 @@ def selftest():
             ("COUNT 0 sched_switch", "COUNT 1 sched_switch", "duplicate COUNT"),
             ("30798000000 30798000000", "30798000000 29998000000", "coverage"),
             ("COUNT 0 sched_switch 1200", "COUNT 0 sched_switch 149", "ctxt brackets"),
+            ("COUNT 0 migrate_same_cpu 150", "COUNT 0 migrate_same_cpu 141",
+             "migration filters do not reconcile"),
+            ("COUNT 0 migrate_same_cpu 150", "COUNT 0 migrate_same_cpu 159",
+             "migration filters do not reconcile"),
+            ("FILTER migrate_same_cpu (orig_cpu == 0 && dest_cpu == 0)",
+             "FILTER migrate_same_cpu (orig_cpu == 0 && dest_cpu != 0)", "migration filter"),
             ("WINDOW-WALL 1000000000 31900000000", "WINDOW-WALL 1000000000 61000000000",
              "CPU window duration"),
             ("EVENT BEFORE SCX_EV_SELECT_CPU_FALLBACK", "EVENT BEFORE SCX_EV_UNKNOWN",
