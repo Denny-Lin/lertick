@@ -123,11 +123,12 @@ def clocked(f):
     return data, dict(wall=dt,hz=os.sysconf('SC_CLK_TCK'),a=a,b=b)
 
 @contextlib.contextmanager
-def postgres(cores):
+def postgres(cores, *, major=None):
     root=Path(tempfile.mkdtemp(prefix='lab-pg-'))
     acct=pwd.getpwnam("postgres")
     os.chown(root,acct.pw_uid,acct.pw_gid)
-    pg=sorted(Path('/usr/lib/postgresql').glob('*/bin/pgbench'))[-1].parent
+    pg = (Path('/usr/lib/postgresql') / str(major) / 'bin' if major is not None else
+          sorted(Path('/usr/lib/postgresql').glob('*/bin/pgbench'))[-1].parent)
     def pgcmd(cmd,*args,**kw):
         return run(['taskset','-c',cores,str(pg/cmd),*args],cwd=root,user=acct.pw_uid,
                    group=acct.pw_gid,extra_groups=[],env={'LC_ALL':'C','PATH':'/usr/bin:/bin','HOME':str(root)},**kw)

@@ -1,0 +1,63 @@
+name: Compare F and EEVDF on four hosted CPUs
+on:
+  push:
+    branches: ['bench/lertick-native-four']
+    paths: ['.github/workflows/native-four.yml', 'native4/**', 'bench/run.py', 'bench/snap.c']
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 38
+    strategy:
+      fail-fast: false
+      matrix:
+        replica: [1, 2]
+    env:
+      BPF_CLANG: clang-20
+      CARGO_INCREMENTAL: '0'
+      REPLICA: ${{ matrix.replica }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: Denny-Lin/scx
+          ref: 0bf0da8aae16474053fe8e782303be1a683be26a
+          path: scx
+          persist-credentials: false
+      - name: Verify and build the unchanged F source
+        run: |
+          set -euo pipefail
+          mkdir -p result bin/base
+          uname -mr > result/host-kernel
+          lscpu > result/host-cpu
+          git rev-parse HEAD > result/experiment-sha
+          test "$(nproc)" = 4
+          test "$(git -C scx rev-parse HEAD)" = 0bf0da8aae16474053fe8e782303be1a683be26a
+          grep -Fx disabled /sys/kernel/sched_ext/state
+          grep -Fx 0 /proc/sys/kernel/bpf_stats_enabled
+          destination=scx/scheds/experimental/scx_lertick
+          diff -ru src "$destination/src"
+          for f in Cargo.toml build.rs LICENSE; do cmp "$f" "$destination/$f"; done
+          printf '%s\n' 'de552c3acc8bf143c64eebe98b71598ea794560786c3b19c4d5178fdd299f890  src/bpf/main.bpf.c' | sha256sum -c -
+          python3 -B native4/compare.py selftest
+          sudo apt-get -o Acquire::Retries=3 update -qq
+          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends clang-20 llvm-20 libclang-20-dev libelf-dev libbpf-dev libzstd-dev libcap-ng-dev pkg-config protobuf-compiler postgresql-18 postgresql-client-18
+          clang-20 --version > result/compiler
+          (cd scx && cargo build --release --locked -p scx_lertick)
+          cp scx/target/release/scx_lertick bin/base/
+          cc -Wall -Wextra -Werror -O2 bench/snap.c -lbpf -o snap
+          sha256sum src/bpf/main.bpf.c bin/base/scx_lertick bench/{run.py,snap.c} native4/compare.py > result/hashes
+      - name: Run paired throughput and latency measurements directly on Linux
+        run: |
+          set -euo pipefail
+          sudo -n env PYTHONPATH=bench PYTHONDONTWRITEBYTECODE=1 python3 -u native4/compare.py run "$REPLICA" | tee result/serial.log
+          python3 -B native4/compare.py read "$REPLICA" | tee result/summary.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-four-${{ matrix.replica }}
+          path: result
+          retention-days: 30
