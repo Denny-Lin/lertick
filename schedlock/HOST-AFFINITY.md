@@ -24,3 +24,11 @@ separately. A consistent downshift suggests sensitivity to host vCPU
 placement. This test cannot show who owns a source lock or establish
 why it was slow. One boot per host mode on each runner limits inference
 about timing across loads and hardware.
+
+In the first attempt, replica 1 completed both boots. Replica 2
+completed the pinned boot, then failed to finish loading F before
+window 14 of the free boot. Its archived loader output stops
+during loading without a verifier rejection message. Retain it as
+an incomplete experiment. Repeat only replica 2 with a larger
+readiness budget and distinct loader failure records. No timed
+window, workload, kernel image or F source changes in the retry.

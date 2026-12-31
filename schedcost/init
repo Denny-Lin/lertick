@@ -104,12 +104,24 @@ for phase in $phases; do
         if test "$tag" = F; then
             "$base" --verbose > loader 2>&1 &
             pid=$!
-            for try in $(seq 1 100); do
-                grep -qx enabled "$s/state" && break
-                kill -0 "$pid" || { cat loader; exit 3; }
+            ready=0
+            for try in $(seq 1 300); do
+                if grep -qx enabled "$s/state"; then ready=1; break; fi
+                if ! kill -0 "$pid"; then
+                    rc=0
+                    wait "$pid" || rc=$?
+                    echo "LOADER-EXIT before-ready rc=$rc row=$row"
+                    cat loader
+                    exit 3
+                fi
                 sleep 0.1
             done
-            check_load || { cat loader; exit 3; }
+            if test "$ready" -eq 0; then
+                echo "LOADER-READY-TIMEOUT row=$row pid=$pid state=$(cat "$s/state")"
+                cat loader
+                exit 3
+            fi
+            check_load || { echo "LOADER-INCONSISTENT row=$row pid=$pid"; cat loader; exit 3; }
             sha256sum /proc/"$pid"/exe | sed 's/^/LIVE-BINARY /'
         fi
         echo "LOAD-SEQ $seq $(cat "$s/enable_seq")"

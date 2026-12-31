@@ -48,6 +48,11 @@ for mode in "${modes[@]}"; do
     grep -Fxq "COUNTER-BINARY $counter_digest  /bin/sched-count" "$dir/serial.log"
     grep -Fxq 'KERNEL 7.0.0-schedorigin x86_64' "$dir/serial.log"
     test -s "$dir/host-affinity.json"
+    if ! grep -Fxq 'GUEST-EXIT 0' "$dir/serial.log"; then
+        echo "Guest did not complete mode=$mode" >&2
+        grep -E '^(GUEST-EXIT |LOADER-)' "$dir/serial.log" >&2 || true
+        exit 3
+    fi
     python3 schedcost/read.py "$dir/serial.log" "$replica" "$digest" > "$dir/windows.tsv"
     python3 schedorigin/audit.py "$dir/serial.log" "$replica" "$digest" > "$dir/origin.tsv"
     python3 schedroute/read.py "$dir/serial.log" "$replica" "$digest" > "$dir/routes.tsv"
