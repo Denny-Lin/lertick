@@ -2,6 +2,12 @@
 set -euo pipefail
 test -c /dev/kvm
 seconds=${PIN8_SECONDS:-6}
+select_compare=${PIN8_SELECT_COMPARISON:-0}
+case "$select_compare" in
+    0) ;;
+    1) test "$*" = 'base current E' ;;
+    *) exit 2 ;;
+esac
 case "$seconds" in
     6) timeout_seconds=750 ;;
     30) timeout_seconds=1450 ;;
@@ -15,8 +21,13 @@ chmod 755 rootfs/init
 cc -static -O2 -Wall -Wextra -pthread guest/share.c -o rootfs/bin/share
 echo "$*" > rootfs/cases
 printf '%s\n' "$seconds" > rootfs/pg-seconds
+if test "$select_compare" -eq 1; then
+    touch rootfs/select-comparison
+    cc -static -O2 -Wall -Wextra -Werror schedcost/count.c -o rootfs/bin/sched-count
+fi
 for tag in "$@"; do
     [[ $tag != E ]] || continue
+    if test "$select_compare" = 1 && test "$tag" = current; then continue; fi
     exe=bin/$tag/scx_lertick
     cp -r "bin/$tag" rootfs/arms/
     ldd "$exe" | tee "result/ldd-$tag"
@@ -28,23 +39,33 @@ done
 bash half8/pack.sh
 cp pin8/init rootfs/init
 chmod 755 rootfs/init
-pkg=$(apt-cache depends linux-image-generic | awk '/Depends: linux-image-7.*-generic$/ && !v++ {print $2}')
-[[ "$pkg" == linux-image-7.*-generic ]]
-apt-get download "$pkg"
-dpkg-deb -x "$pkg"_*.deb linux
-if ! test -e linux/boot/config-"${pkg#linux-image-}"; then
-    mods=linux-modules-${pkg#linux-image-}
-    apt-get download "$mods"
-    dpkg-deb -x "$mods"_*.deb linux
-fi
 mkdir -p rootfs/boot
-cp linux/boot/config-* rootfs/boot/
+if test "$select_compare" -eq 1; then
+    kernel=kernel-images/kernel
+    (cd kernel-images && sha256sum -c SHA256SUMS)
+    grep -Fxq 7.0.0-schedorigin kernel-images/release
+    cp kernel-images/config rootfs/boot/config-7.0.0-schedorigin
+else
+    pkg=$(apt-cache depends linux-image-generic | awk '/Depends: linux-image-7.*-generic$/ && !v++ {print $2}')
+    [[ "$pkg" == linux-image-7.*-generic ]]
+    apt-get download "$pkg"
+    dpkg-deb -x "$pkg"_*.deb linux
+    if ! test -e linux/boot/config-"${pkg#linux-image-}"; then
+        mods=linux-modules-${pkg#linux-image-}
+        apt-get download "$mods"
+        dpkg-deb -x "$mods"_*.deb linux
+    fi
+    images=(linux/boot/vmlinuz*)
+    test "${#images[@]}" -eq 1
+    kernel=${images[0]}
+    cp linux/boot/config-* rootfs/boot/
+fi
 ( cd rootfs; find . -print0 | cpio --null -o -H newc | gzip -1 > ../boot.cpio.gz )
-sha256sum linux/boot/vmlinuz* boot.cpio.gz | tee result/kernel
+sha256sum "$kernel" boot.cpio.gz | tee result/kernel
 # Use only the guest's initramfs. No disks, network or host directories.
 sudo -n timeout "$timeout_seconds" qemu-system-x86_64 -nodefaults -no-reboot -display none \
     -serial stdio -monitor none -nic none -accel kvm -cpu host -smp 8 -m 4096 \
-    -kernel linux/boot/vmlinuz* -initrd boot.cpio.gz \
+    -kernel "$kernel" -initrd boot.cpio.gz \
     -append 'console=ttyS0,115200 quiet panic=1' \
     | tr -d '\r' | tee result/serial.log | awk '/^MEASURE |^LATENCY |^tps = |^DONE |^SHARE-|^GUEST-|[Ii]nvalid|too large|error|Error|failed|panic|not found|denied/ {print;fflush()}'
 awk -v seconds="$seconds" '

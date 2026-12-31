@@ -35,16 +35,33 @@ case "$seconds" in
     *) exit 2 ;;
 esac
 echo "PG-SECONDS $seconds"
+select_compare=0
+mask=0xf
+allowed=0-3
+if test -r /select-comparison; then
+    select_compare=1
+    mask=0xff
+    allowed=0-7
+    possible=$(cat /sys/devices/system/cpu/possible)
+    test "$possible" = "$allowed"
+    echo "POSSIBLE-CPUS $possible"
+    echo "SELECT-COMPARISON 1"
+    mount -t debugfs debugfs /sys/kernel/debug
+    period=$(cat /sys/kernel/debug/sched_origin/period)
+    test "$period" = 0
+    echo "OBSERVER-PERIOD $period"
+    echo "GUEST-HZ $(/bin/sched-count --hz)"
+fi
 export PATH=/usr/lib/postgresql/18/bin:/usr/bin:/bin LC_ALL=C HOME=/tmp/pg USER=lab
 mkdir pg
 chown 1000:1000 pg
 cd pg
 aspg() {
-    taskset 0xf /usr/bin/setpriv --reuid=1000 --regid=1000 --clear-groups "$@"
+    taskset "$mask" /usr/bin/setpriv --reuid=1000 --regid=1000 --clear-groups "$@"
 }
 aspg initdb --no-sync --no-locale -A trust -D data
 aspg pg_ctl -D data -l serverlog -o '-k /tmp/pg -c listen_addresses= -c jit=off' -w start || { cat serverlog; exit 2; }
-grep -E 'Cpus_allowed_list:[[:space:]]+0-3$' /proc/"$(head -1 data/postmaster.pid)"/status
+grep -E "^Cpus_allowed_list:[[:space:]]+$allowed$" /proc/"$(head -1 data/postmaster.pid)"/status
 pg() {
     aspg pgbench -h /tmp/pg "$@" postgres
 }
@@ -55,7 +72,7 @@ case "$(cat /cases)" in
     'base move progress owner E')
         order='E base base base move progress base base owner move base base progress owner base base owner progress base base move owner base base progress move base E'
         expected=28 ;;
-    'base snapshot E'|'base prefwalk E'|'base wordloop E'|'base splitwalk E'|'base departed E'|'base foundarg E'|'base stackkey E'|'base shiftarg E'|'base chargearg E'|'base blockwalk E'|'base blockcall E'|'base barrierreg E'|'base mapreuse E'|'base priorcpu E'|'base maskedsync E')
+    'base snapshot E'|'base prefwalk E'|'base wordloop E'|'base splitwalk E'|'base departed E'|'base foundarg E'|'base stackkey E'|'base shiftarg E'|'base chargearg E'|'base blockwalk E'|'base blockcall E'|'base barrierreg E'|'base mapreuse E'|'base priorcpu E'|'base maskedsync E'|'base current E')
         # Within each block, A/A followed by four balanced F/trial pairs.
         set -- $(cat /cases)
         trial=$2
@@ -67,11 +84,24 @@ case "$(cat /cases)" in
         expected=32 ;;
     *) exit 2 ;;
 esac
+if test "${trial:-}" = current; then
+    test "$select_compare" = 1
+else
+    test "$select_compare" = 0
+fi
 for tag in $order; do
     grep -qx disabled "$s/state"
     seq0=$(cat "$s/enable_seq")
     if test "$tag" != E; then
-        /arms/"$tag"/scx_lertick --verbose >loader 2>&1 &
+        executable=/arms/"$tag"/scx_lertick
+        set -- "$executable" --verbose
+        if test "$select_compare" -eq 1; then
+            mode=learn
+            if test "$tag" = current; then mode=current; fi
+            executable=/arms/base/scx_lertick
+            set -- "$executable" --verbose --select-cpu "$mode"
+        fi
+        "$@" >loader 2>&1 &
         pid=$!
         for try in $(seq 1 100); do
             if grep -qx enabled "$s/state"; then break; fi
@@ -90,16 +120,36 @@ for tag in $order; do
                 packaged=$(sha256sum /arms/"$tag"/scx_lertick)
                 test "${live%% *}" = "${packaged%% *}"
                 printf 'LIVE-BINARY %s %s\n' "$tag" "${live%% *}" ;;
+            current)
+                live=$(sha256sum /proc/"$pid"/exe)
+                packaged=$(sha256sum "$executable")
+                test "${live%% *}" = "${packaged%% *}"
+                tr '\000' '\n' < /proc/"$pid"/cmdline > seen-argv
+                printf '%s\n' "$@" > expected-argv
+                cmp seen-argv expected-argv
+                printf 'LIVE-SELECT %s %s %s\n' "$tag" "$mode" "${live%% *}"
+                sed 's/^/LIVE-ARG /' seen-argv ;;
         esac
     fi
+    if test "$select_compare" -eq 1; then
+        echo "LOAD-SEQ $seq0 $(cat "$s/enable_seq")"
+    fi
     pg -n -S -s 10 -c 16 -j 4 -T 2 > warm
-    if test "$tag" != E; then snap > start; fi
+    if test "$tag" != E; then
+        snap > start
+        if test "$select_compare" -eq 1; then cat "$s/root/events" > events0; fi
+    fi
     head -1 /proc/stat > stat0
     pg -n -S -s 10 -c 16 -j 4 -T "$seconds" -l --sampling-rate=0.10 --log-prefix="lat-$i" > summary
     head -1 /proc/stat > stat1
     if test "$tag" != E; then
         snap > end
         cat start end
+        if test "$select_compare" -eq 1; then
+            cat "$s/root/events" > events1
+            sed 's/^/EVENT BEFORE /' events0
+            sed 's/^/EVENT AFTER /' events1
+        fi
     fi
     cat stat0 stat1 summary
     # Compute quantiles after the measured interval. Samples stay in the guest.
