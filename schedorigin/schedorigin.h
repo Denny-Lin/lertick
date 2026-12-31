@@ -18,6 +18,17 @@ enum origin_path {
 	ORIGIN_RUNNING,
 	ORIGIN_STOPPING,
 	ORIGIN_KICK_WORK,
+	ORIGIN_PEEK_CPU,
+	ORIGIN_PEEK_PREFERRED,
+	ORIGIN_PEEK_LIST,
+	ORIGIN_PEEK_OTHER,
+	ORIGIN_COUNT_CPU,
+	ORIGIN_COUNT_PREFERRED,
+	ORIGIN_COUNT_LIST,
+	ORIGIN_COUNT_OTHER,
+	ORIGIN_ITER_OPEN,
+	ORIGIN_ITER_NEXT,
+	ORIGIN_ITER_CLOSE,
 	ORIGIN_PATHS,
 };
 
@@ -29,12 +40,14 @@ struct origin_edge {
 struct origin_stamp {
 	struct origin_edge start;
 	int cpu;
+	int emitter;
 };
 
 extern u32 schedorigin_period;
 extern u32 schedorigin_wake_period;
 struct origin_stamp origin_begin_sample(enum origin_path path, u32 period);
 void origin_finish_sample(enum origin_path path, struct origin_stamp stamp);
+void origin_finish_queue(enum origin_path path, struct origin_stamp stamp, int result);
 
 static inline struct origin_stamp origin_begin(enum origin_path path)
 {

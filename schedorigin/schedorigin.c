@@ -31,8 +31,15 @@ struct origin_stats {
 	u32 previous_period;
 };
 
+struct queue_results {
+	u64 empty;
+	u64 present;
+	u64 error;
+};
+
 struct origin_cpu {
 	struct origin_stats path[ORIGIN_PATHS];
+	struct queue_results queues[ORIGIN_PATHS - ORIGIN_PEEK_CPU];
 };
 
 static DEFINE_PER_CPU(struct origin_cpu, origin_cpus);
@@ -50,6 +57,17 @@ static const char *const path_names[] = {
 	[ORIGIN_RUNNING] = "running",
 	[ORIGIN_STOPPING] = "stopping",
 	[ORIGIN_KICK_WORK] = "kick_work",
+	[ORIGIN_PEEK_CPU] = "peek_cpu",
+	[ORIGIN_PEEK_PREFERRED] = "peek_preferred",
+	[ORIGIN_PEEK_LIST] = "peek_list",
+	[ORIGIN_PEEK_OTHER] = "peek_other",
+	[ORIGIN_COUNT_CPU] = "count_cpu",
+	[ORIGIN_COUNT_PREFERRED] = "count_preferred",
+	[ORIGIN_COUNT_LIST] = "count_list",
+	[ORIGIN_COUNT_OTHER] = "count_other",
+	[ORIGIN_ITER_OPEN] = "iter_open",
+	[ORIGIN_ITER_NEXT] = "iter_next",
+	[ORIGIN_ITER_CLOSE] = "iter_close",
 };
 
 static bool read_edge(int cpu, struct origin_edge *edge)
@@ -74,7 +92,7 @@ static bool elapsed(const struct origin_edge *a, const struct origin_edge *b,
 
 struct origin_stamp origin_begin_sample(enum origin_path path, u32 period)
 {
-	struct origin_stamp stamp = { .cpu = -1 };
+	struct origin_stamp stamp = { .cpu = -1, .emitter = -1 };
 	struct origin_edge left, right;
 	struct origin_stats *stats;
 	u64 wall, steal;
@@ -85,6 +103,7 @@ struct origin_stamp origin_begin_sample(enum origin_path path, u32 period)
 		return stamp;
 	}
 	cpu = raw_smp_processor_id();
+	stamp.emitter = cpu;
 	stats = &per_cpu(origin_cpus, cpu).path[path];
 	stats->calls++;
 	if (stats->previous_period != period) {
@@ -141,6 +160,26 @@ static void origin_copy_cpu(void *snapshots)
 	copy[cpu] = per_cpu(origin_cpus, cpu);
 }
 
+void origin_finish_queue(enum origin_path path, struct origin_stamp stamp, int result)
+{
+	struct queue_results *results;
+
+	if (stamp.emitter < 0)
+		return;
+	if (unlikely(!irqs_disabled() || in_nmi() || stamp.emitter != raw_smp_processor_id())) {
+		atomic64_inc(&escaped);
+		return;
+	}
+	origin_end(path, stamp);
+	results = &per_cpu(origin_cpus, stamp.emitter).queues[path - ORIGIN_PEEK_CPU];
+	if (result < 0)
+		results->error++;
+	else if (result)
+		results->present++;
+	else
+		results->empty++;
+}
+
 static int origin_show(struct seq_file *file, void *unused)
 {
 	struct origin_cpu *snapshots;
@@ -164,10 +203,17 @@ static int origin_show(struct seq_file *file, void *unused)
 
 			seq_printf(file, "%s %d %s %llu %llu %llu %llu %llu "
 				   "%llu %llu %llu %llu %llu\n",
-				   path < ORIGIN_ENQUEUE_WAKE ? "CPU" : "OP", cpu, path_names[path],
+				   path < ORIGIN_ENQUEUE_WAKE ? "CPU" :
+				   path < ORIGIN_PEEK_CPU ? "OP" : "DSQ", cpu, path_names[path],
 				   p->calls, p->unsafe, p->selected, p->accepted,
 				   p->rejected, p->wall_ns, p->steal_ns, p->active_ns,
 				   p->calibration, p->calibration_ns);
+			if (path >= ORIGIN_PEEK_CPU) {
+				const struct queue_results *r = &snapshots[cpu].queues[path - ORIGIN_PEEK_CPU];
+
+				seq_printf(file, "DSQ-RESULT %d %s %llu %llu %llu\n",
+					   cpu, path_names[path], r->empty, r->present, r->error);
+			}
 		}
 	}
 	cpus_read_unlock();
