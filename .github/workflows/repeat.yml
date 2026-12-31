@@ -43,7 +43,7 @@ jobs:
           path: scx
           persist-credentials: false
       - name: Source and tooling
-        timeout-minutes: 4
+        timeout-minutes: 8
         run: |
           set -euo pipefail
           test "$(git -C scx rev-parse HEAD)" = 0bf0da8aae16474053fe8e782303be1a683be26a
