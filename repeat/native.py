@@ -9,7 +9,7 @@ trial, repetition = sys.argv[1:3]
 duration_arg = sys.argv[3] if len(sys.argv) == 4 else '6'
 check(duration_arg in ('6', '30'), 'invalid duration')
 seconds = int(duration_arg)
-check(trial in ('snapshot', 'prefwalk', 'wordloop', 'splitwalk', 'departed', 'foundarg', 'stackkey', 'shiftarg', 'chargearg', 'blockwalk', 'blockcall', 'barrierreg', 'mapreuse', 'localdsq', 'loopwalk') and repetition in ('1', '2'),
+check(trial in ('snapshot', 'prefwalk', 'wordloop', 'splitwalk', 'departed', 'foundarg', 'stackkey', 'shiftarg', 'chargearg', 'blockwalk', 'blockcall', 'barrierreg', 'mapreuse', 'localdsq', 'loopwalk', 'slotfirst') and repetition in ('1', '2'),
       'invalid experiment')
 check(os.sched_getaffinity(0) == set(range(4)), '4 vCPU required')
 print('RUNNER', trial, repetition, os.uname().machine, os.uname().release)

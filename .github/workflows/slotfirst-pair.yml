@@ -1,0 +1,23 @@
+name: Compare the first affinity list slot
+on:
+  push:
+    branches: ['bench/lertick-affinity-slot-1231']
+    paths: ['.github/workflows/slotfirst-pair.yml']
+permissions:
+  contents: read
+jobs:
+  native:
+    uses: ./.github/workflows/repeat.yml
+    with:
+      trials: '["slotfirst"]'
+      pg-seconds: 30
+  guest:
+    strategy:
+      fail-fast: false
+      matrix:
+        replica: [1, 2]
+    uses: ./.github/workflows/repeat-guest.yml
+    with:
+      trials: '["slotfirst"]'
+      pg-seconds: 30
+      artifact-suffix: -${{ matrix.replica }}
