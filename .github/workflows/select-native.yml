@@ -1,0 +1,68 @@
+name: Compare offered-load wake selection directly on hosted Linux
+on:
+  push:
+    branches: ['bench/lertick-select-native-1231']
+    paths: ['.github/workflows/select-native.yml', 'bench/run.py', 'schedselect/*.py']
+permissions:
+  contents: read
+jobs:
+  compare:
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [ubuntu-26.04, ubuntu-26.04-arm]
+        replica: [1, 2]
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 32
+    env:
+      BPF_CLANG: clang-20
+      CARGO_INCREMENTAL: '0'
+      REPLICA: ${{ matrix.replica }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: Denny-Lin/scx
+          ref: 0bf0da8aae16474053fe8e782303be1a683be26a
+          path: scx
+          persist-credentials: false
+      - name: Verify input and build the shared executable
+        timeout-minutes: 8
+        run: |
+          set -euo pipefail
+          mkdir result bin bin/base
+          uname -mr > result/host-kernel
+          git rev-parse HEAD > result/experiment-sha
+          test "$(nproc)" = 4
+          test "$(git -C scx rev-parse HEAD)" = 0bf0da8aae16474053fe8e782303be1a683be26a
+          grep -Fx disabled /sys/kernel/sched_ext/state
+          grep -Fx 0 /proc/sys/kernel/bpf_stats_enabled
+          diff -ru src scx/scheds/experimental/scx_lertick/src
+          for f in Cargo.toml build.rs LICENSE; do cmp "$f" "scx/scheds/experimental/scx_lertick/$f"; done
+          printf '%s\n' 'de552c3acc8bf143c64eebe98b71598ea794560786c3b19c4d5178fdd299f890  src/bpf/main.bpf.c' | sha256sum -c -
+          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update -qq
+          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y --no-install-recommends clang-20 llvm-20 libclang-20-dev libelf-dev libbpf-dev libzstd-dev libcap-ng-dev pkg-config protobuf-compiler postgresql-18 postgresql-client-18
+          (cd scx && cargo build --release --locked -p scx_lertick)
+          cp scx/target/release/scx_lertick bin/base/
+          if test "$(uname -m)" = x86_64; then
+            printf '%s\n' '592285a8669ad5927d928c5e396ddca519ebd2edf633028d6760cf7b9cbcdb03  bin/base/scx_lertick' | sha256sum -c -
+          fi
+          cc -Wall -Wextra -Werror -O2 bench/snap.c -lbpf -o snap
+          sha256sum src/bpf/main.bpf.c bin/base/scx_lertick bench/{run.py,snap.c} schedselect/{native.py,read.py,rate-samples.awk} > result/hashes
+          python3 -m py_compile schedselect/{native,read}.py bench/run.py
+          python3 schedselect/read.py --selftest
+      - name: Pair the three policies at a common offered rate
+        run: |
+          set -euo pipefail
+          digest=$(awk '$2 == "bin/base/scx_lertick" {print $1}' result/hashes)
+          sudo -n env PYTHONPATH=bench PYTHONDONTWRITEBYTECODE=1 python3 -u schedselect/native.py "$REPLICA" "$digest" |
+            tee result/serial.log
+          python3 schedselect/read.py result/serial.log "$digest" 30 --offered --native "$REPLICA" > result/windows.tsv
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: select-native-${{ matrix.image }}-${{ matrix.replica }}
+          path: result
+          retention-days: 30

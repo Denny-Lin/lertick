@@ -30,21 +30,22 @@ def sha(exe):
 def args(exe):
     return [str(exe)]+(['--verbose'] if exe.parent.name in ('diag','deep') else [])
 
-def identity(task, seq, exe):
+def identity(task, seq, exe, argv=None):
     check(int(get("enable_seq")) == seq, "enable_seq", seq)
     if not task:
         check(get("state") == 'disabled', "unexpected scheduler")
         return
     check(task.poll() is None and get("state") == 'enabled', "loader", task.poll())
     check(os.path.samefile('/proc/%d/exe'%task.pid, exe), "loader file")
-    check(Path('/proc/%d/cmdline'%task.pid).read_bytes() == b''.join(os.fsencode(x)+b'\0' for x in args(exe)), 'argv')
+    expected = args(exe) if argv is None else argv
+    check(Path('/proc/%d/cmdline'%task.pid).read_bytes() == b''.join(os.fsencode(x)+b'\0' for x in expected), 'argv')
     events = get("root/events")
     for suffix in ('EXITING','MIGRATION_DISABLED'):
         check(re.findall(r'^SCX_EV_ENQ_SKIP_'+suffix+r'\s+(\d+)$',events,re.M)==['0'],events)
     return events
 
 @contextlib.contextmanager
-def loaded(tag, label):
+def loaded(tag, label, extra=()):
     check(get('state') == 'disabled','not idle')
     seq = int(get('enable_seq'))
     if tag == 'E':
@@ -53,19 +54,24 @@ def loaded(tag, label):
         identity(None, seq, None)
         return
     exe = (Path('bin')/tag/'scx_lertick').resolve()
+    argv = [*args(exe), *extra]
     log = out/(label+'.loader')
     digest = sha(exe)
     with log.open('xb') as f:
-        task = sp.Popen(args(exe),stdout=f,stderr=sp.STDOUT)
+        task = sp.Popen(argv,stdout=f,stderr=sp.STDOUT)
         try:
             for _ in range(200):
-                if task.poll() is not None or get("state") == 'enabled':
+                if task.poll() is not None or (
+                        get("state") == 'enabled' and int(get("enable_seq")) == seq + 1):
                     break
                 time.sleep(.05)
             time.sleep(.25)
-            test = lambda: identity(task,seq+1,exe)
+            test = lambda: identity(task,seq+1,exe,argv)
             before = test()
-            yield test, {'seq':seq+1,'sha':digest,'before':before}
+            info = {'seq':seq+1,'sha':digest,'before':before}
+            if extra:
+                info['argv'] = argv
+            yield test, info
             test()
         finally:
             if task.poll() is None:
@@ -131,8 +137,10 @@ def postgres(cores):
         check(os.sched_getaffinity(int((root/'data/postmaster.pid').read_text().split()[0]))==
               set(range(int(cores.split('-')[1])+1)), 'server cpus')
         def bench(*args):
+            if args == ('--version',):
+                return pgcmd('pgbench', '--version')
             return pgcmd('pgbench','-h',str(root),'-p','55332',*args,'postgres',timeout=100)
-        print(pgcmd('pgbench','--version').strip(),cores)
+        print(bench('--version').strip(),cores)
         bench('-i','-s','10','-q')
         common=['-S','-c','16','-j','4','-s','10']
         bench(*common,'-T','3')
