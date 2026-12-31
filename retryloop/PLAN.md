@@ -19,8 +19,8 @@ to lose the numeric iterator calls and both builds to load and
 unload on hosted x86-64 and AArch64. Run everything in GitHub Actions.
 No performance load follows a compile or attach failure.
 
-If both builds pass, screen matched PostgreSQL pairs against F and
-EEVDF, with a one-to-eight CPU service check in each eight-vCPU
+If both builds pass, screen 30-second matched PostgreSQL pairs against
+F and EEVDF, with a one-to-eight CPU service check in each eight-vCPU
 guest. Confirm a speedup only with ten of twelve faster pairs and
 median TPS above the F/F variation on each of two guests, with
 consistent busy CPU and tail latency. The full-width native lanes

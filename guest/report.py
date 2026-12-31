@@ -17,7 +17,7 @@ elif sys.argv[2:] == ['--snapshot']:
     order = ['base', 'snapshot', 'E']
 else:
     require(len(sys.argv) == 4 and sys.argv[2] == '--trial' and
-            sys.argv[3] in ('snapshot', 'prefwalk', 'wordloop', 'splitwalk', 'departed', 'foundarg', 'stackkey', 'shiftarg', 'chargearg', 'blockwalk', 'blockcall', 'barrierreg', 'mapreuse', 'localdsq', 'loopwalk'), 'bad plan')
+            sys.argv[3] in ('snapshot', 'prefwalk', 'wordloop', 'splitwalk', 'departed', 'foundarg', 'stackkey', 'shiftarg', 'chargearg', 'blockwalk', 'blockcall', 'barrierreg', 'mapreuse', 'localdsq', 'loopwalk', 'retryloop'), 'bad plan')
     order = ['base', sys.argv[3], 'E']
 cols='idx tid nice_set nice_read cpus aff_err nice_err ready_err clk_err state ready_ns wake_ns first_ns last_ns longest_ns tail_ns chunks ck_n ck_at_ns ck_chunks cpu_ns overshoot_ns flags'
 require(re.findall('^DONE (.+)$',s,re.M)==order,'completion')

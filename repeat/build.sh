@@ -149,3 +149,6 @@ done
 cmp result/base-long.txt "result/$arm-long.txt"
 test "$(sha256sum bin/*/* | cut -c1-64 | sort -u | wc -l)" = 2
 git -C scx diff -- scheds/experimental/scx_lertick > "result/$arm.diff"
+if [ "$arm" = retryloop ]; then
+  bash retryloop/check.sh
+fi

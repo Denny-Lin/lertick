@@ -28,7 +28,9 @@ test -r /sys/kernel/btf/vmlinux
 grep '^flags' /proc/cpuinfo | head -1 | grep -q 'hypervisor'
 set +x
 check_local=0
-case "$(cat /cases)" in 'base localdsq E'|'base loopwalk E') check_local=1 ;; esac
+case "$(cat /cases)" in
+    'base localdsq E'|'base loopwalk E'|'base retryloop E') check_local=1 ;;
+esac
 for tag in $(cat /cases); do
     grep -qx disabled "$s/state"
     seq0=$(cat "$s/enable_seq")
