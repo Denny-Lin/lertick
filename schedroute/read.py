@@ -74,9 +74,9 @@ def aggregate(block, tx, arm):
                    adjusted_us_tx=(sums["active"] - sums["cal"]) / (tx * 1000) if usable else None)
 
 
-def read_routes(text, replica, digest):
+def read_routes(text, replica, digest, width=4):
     _, *blocks = re.split(r"^MEASURE ", text, flags=re.M)
-    for row, block in zip(windows(text, replica, digest), blocks, strict=True):
+    for row, block in zip(windows(text, replica, digest, width), blocks, strict=True):
         if row["phase"] == "clean":
             require(not re.search(r"^ORIGIN (BEFORE|AFTER) MOVE ", block, re.M),
                     "move observations in clean window")
@@ -147,10 +147,13 @@ def selftest():
 if __name__ == "__main__":
     if sys.argv[1:] == ["--selftest"]:
         selftest()
-    else:
-        _, path, replica, digest = sys.argv
-        rows = list(read_routes(Path(path).read_text(), int(replica), digest))
+    elif len(sys.argv) in (4, 5):
+        _, path, replica, digest, *args = sys.argv
+        width = int(args[0]) if args else 4
+        rows = list(read_routes(Path(path).read_text(), int(replica), digest, width))
         require(len(rows) == 8 * len(ROUTES), "wrong move observation count")
         writer = csv.DictWriter(sys.stdout, list(rows[0]), delimiter="\t", lineterminator="\n")
         writer.writeheader()
         writer.writerows(rows)
+    else:
+        sys.exit("usage: read.py SERIAL_LOG REPLICA F_SHA256 [WIDTH] | --selftest")
