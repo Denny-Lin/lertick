@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Check the same-binary full-affinity PostgreSQL placement comparison."""
 import csv
+from decimal import Decimal
 import json
 from pathlib import Path
 import re
@@ -45,7 +46,48 @@ def events(block):
     return ",".join(f"{k}={v}" for k, v in sorted(delta.items()) if v) or "-"
 
 
-def measurements(text, digest, seconds):
+def offered_rate(boot):
+    unique(boot, r"^(PG-VERSION pgbench \(PostgreSQL\) 18\.[^\n]+)$")
+    before, after = map(int, unique(boot, r"^RATE-CAL-SEQ (\d+) (\d+)$"))
+    require(before == after, "scheduler changed during calibration")
+    require(unique(boot, r"^RATE-CAL-WORKLOAD ([^\n]+)$") ==
+            "-n -S -s 10 -c 16 -j 4 -T 12 --exit-on-abort", "calibration argv")
+    raw = "\n".join(re.findall(r"^RATE-CAL ([^\n]*)$", boot, re.M))
+    require(not re.search(r"^(rate limit schedule lag|number of transactions skipped):", raw, re.M),
+            "throttled calibration")
+    for name, expected in (("duration", "12 s"), ("transaction type", "<builtin: select only>"),
+                           ("scaling factor", "10"), ("number of clients", "16"),
+                           ("number of threads", "4")):
+        require(unique(raw, rf"^{name}: ([^\n]+)$") == expected, f"calibration {name}")
+    require(unique(raw, r"^number of failed transactions: (\d+) ") == "0",
+            "failed calibration transactions")
+    tx = int(unique(raw, r"^number of transactions actually processed: (\d+)$"))
+    tps = Decimal(unique(raw, r"^tps = (\d+\.\d+) "))
+    require(tx > 0 and tps > 0 and abs(tx / tps - 12) < 1, "calibration TPS")
+    target = int(unique(boot, r"^PG-OFFERED (\d+)$"))
+    require(target >= 1000 and target == int(tps * 35 // 100000) * 1000, "offered rate")
+    return target, after
+
+
+def rate_values(block, row, target, tps, tx, p99, p999, sample):
+    command = (f"-n -S -s 10 -c 16 -j 4 -T 30 -l --sampling-rate=0.10 "
+               f"--log-prefix=lat-{row} -R {target} --exit-on-abort")
+    require(unique(block, r"^PG-WORKLOAD ([^\n]+)$") == command, "offered argv")
+    require(not re.search(r"^number of transactions skipped:", block, re.M),
+            "unexpected skipped transaction report")
+    require(.98 * target <= tps <= 1.02 * target and
+            98 * target * 30 <= 100 * tx <= 102 * target * 30, "offered TPS outside range")
+    avg, max_ms = map(float, unique(
+        block, r"^rate limit schedule lag: avg ([\d.]+) \(max ([\d.]+)\) ms$"))
+    n, lag99, lag999 = map(int, unique(block, r"^RATE-LAG (\d+) (\d+) (\d+)$"))
+    require(n == sample and 0 <= lag99 <= min(p99, lag999) and
+            lag999 <= p999 and avg <= max_ms and lag999 <= max_ms * 1000 + 1,
+            "schedule lag sample")
+    return dict(offered_tps=target, lag_p99_us=lag99, lag_p999_us=lag999,
+                mean_lag_ms=avg, max_lag_ms=max_ms)
+
+
+def measurements(text, digest, seconds, offered=False):
     require(re.fullmatch("[0-9a-f]{64}", digest) and seconds in (6, 30), "build or duration")
     boot, *blocks = re.split(r"^MEASURE ", text, flags=re.M)
     for marker, expected in (
@@ -61,6 +103,13 @@ def measurements(text, digest, seconds):
     unique(text, r"^(SHARE-FINISHED\nGUEST-EXIT 0)$")
     maps = set()
     seq = None
+    target = None
+    if offered:
+        require(seconds == 30, "offered duration")
+        target, seq = offered_rate(boot)
+    else:
+        require(not re.search(r"^(PG-OFFERED|PG-WORKLOAD|RATE-LAG) ", text, re.M),
+                "unexpected offered data")
     learned_attempts = 0
     for i, (tag, block) in enumerate(zip(ORDER, blocks, strict=True), 1):
         require(block.startswith(f"{i} {tag}\n") and unique(block, r"^DONE (.+)$") == tag,
@@ -119,16 +168,30 @@ def measurements(text, digest, seconds):
         require(all(v >= 0 or i == 4 for i, v in enumerate(ticks)), "guest CPU decrease")
         require(ticks[2] > 0, "empty system CPU accounting")
         factor = 1e6 / (hz * tx)
-        yield dict(row=i, arm=tag, transactions=tx, tps=tps, p99_us=p99, p999_us=p999,
-                   system_us_tx=ticks[2] * factor, steal_us_tx=ticks[7] * factor,
-                   busy_us_tx=sum(ticks[k] for k in (0, 1, 2, 5, 6)) * factor,
-                   idle_first=attempts, idle_found=found, kernel_events=changes)
+        result = dict(row=i, arm=tag, transactions=tx, tps=tps, p99_us=p99, p999_us=p999,
+                      system_us_tx=ticks[2] * factor, steal_us_tx=ticks[7] * factor,
+                      busy_us_tx=sum(ticks[k] for k in (0, 1, 2, 5, 6)) * factor,
+                      idle_first=attempts, idle_found=found, kernel_events=changes)
+        if target is not None:
+            result.update(rate_values(block, i, target, tps, tx, p99, p999, sample))
+        yield result
     require(learned_attempts > 0, "no learned idle attempts")
 
 
-def fixture(digest, learn_attempt=1):
-    rows = ["7.0.0-schedorigin x86_64", "PG-SECONDS 6", "SELECT-COMPARISON 1",
+def fixture(digest, learn_attempt=1, offered=False):
+    seconds, tps = (30, 14000) if offered else (6, 4000)
+    tx = seconds * tps
+    rows = ["7.0.0-schedorigin x86_64", f"PG-SECONDS {seconds}", "SELECT-COMPARISON 1",
             "POSSIBLE-CPUS 0-7", "Cpus_allowed_list:\t0-7", "GUEST-HZ 100", "OBSERVER-PERIOD 0"]
+    if offered:
+        rows += ["PG-VERSION pgbench (PostgreSQL) 18.7", "RATE-CAL-SEQ 0 0",
+                 "RATE-CAL-WORKLOAD -n -S -s 10 -c 16 -j 4 -T 12 --exit-on-abort",
+                 "RATE-CAL duration: 12 s", "RATE-CAL transaction type: <builtin: select only>",
+                 "RATE-CAL scaling factor: 10", "RATE-CAL number of clients: 16",
+                 "RATE-CAL number of threads: 4",
+                 "RATE-CAL number of failed transactions: 0 (0.000%)",
+                 "RATE-CAL number of transactions actually processed: 480000",
+                 "RATE-CAL tps = 40000.000 (test)", "PG-OFFERED 14000"]
     seq = 0
     for i, tag in enumerate(ORDER, 1):
         rows += [f"MEASURE {i} {tag}", f"LOAD-SEQ {seq} {seq + (tag != 'E')}"]
@@ -143,12 +206,17 @@ def fixture(digest, learn_attempt=1):
             got = [[0]] * 8 + [[7]] * 8 + [[0]] * 40 + [[learn_attempt * (tag == "base")]] * 8 + [[0]] * 8
             rows += [json.dumps({"stats": {"id": seq, "data": data}}) for data in ([[0]] * 72, got)]
         rows += ["cpu  0 0 0 0 0 0 0 0 0 0", "cpu  5 0 2 20 0 0 1 3 0 0",
-                 "duration: 6 s", "transaction type: <builtin: select only>",
+                 f"duration: {seconds} s", "transaction type: <builtin: select only>",
                  "scaling factor: 10",
                  "number of clients: 16", "number of threads: 4",
                  "number of failed transactions: 0 (0.000%)",
-                 "number of transactions actually processed: 24000",
-                 "tps = 4000.000 (test)", "LATENCY 2400 20 32", f"DONE {tag}"]
+                 f"number of transactions actually processed: {tx}",
+                 f"tps = {tps}.000 (test)", f"LATENCY {tx // 10} 20 32"]
+        if offered:
+            rows += [f"PG-WORKLOAD -n -S -s 10 -c 16 -j 4 -T 30 -l --sampling-rate=0.10 "
+                     f"--log-prefix=lat-{i} -R {tps} --exit-on-abort", f"RATE-LAG {tx // 10} 10 15",
+                     "rate limit schedule lag: avg 0.004 (max 0.018) ms"]
+        rows.append(f"DONE {tag}")
     return "\n".join(rows + ["SHARE-FINISHED", "GUEST-EXIT 0", "[  300.00] reboot: Power down", ""])
 
 
@@ -188,13 +256,49 @@ def selftest():
         raise ValueError("missed inactive learner control")
     print("same-binary wake selection reader controls passed")
 
+    log = fixture(digest, offered=True)
+    rows = list(measurements(log, digest, 30, True))
+    require(len(rows) == 32 and rows[0]["offered_tps"] == 14000 and
+            rows[0]["lag_p99_us"] == 10 and rows[0]["lag_p999_us"] == 15,
+            "offered comparison fixture")
+    zero = log.replace("RATE-LAG 42000 10 15", "RATE-LAG 42000 0 0", 1)
+    require(list(measurements(zero, digest, 30, True))[0]["lag_p99_us"] == 0, "zero lag")
+    for old, new, reason in (
+            ("PG-OFFERED 14000", "PG-OFFERED 13000", "offered rate"),
+            ("RATE-CAL-SEQ 0 0", "RATE-CAL-SEQ 0 1", "scheduler changed during calibration"),
+            ("-T 12 --exit-on-abort", "-T 12 --exit-on-abort -R 40000", "calibration argv"),
+            ("RATE-CAL tps = 40000.000 (test)", "RATE-CAL tps = 40000.000 (test)\n"
+             "RATE-CAL rate limit schedule lag: avg 0.000 (max 0.000) ms", "throttled calibration"),
+            ("RATE-CAL duration: 12 s", "RATE-CAL duration: 6 s", "calibration duration"),
+            ("RATE-CAL tps = 40000.000", "RATE-CAL tps = 15000.000", "calibration TPS"),
+            ("-R 14000 --exit-on-abort", "-R 13000 --exit-on-abort", "offered argv"),
+            ("-R 14000 --exit-on-abort", "--exit-on-abort", "offered argv"),
+            ("tps = 14000.000", "tps = 13700.000", "offered TPS outside range"),
+            ("tps = 14000.000", "tps = 14300.000", "offered TPS outside range"),
+            ("actually processed: 420000", "actually processed: 430000", "offered TPS outside range"),
+            ("failed transactions: 0 (0.000%)\ntps = 14000.000",
+             "failed transactions: 0 (0.000%)\nnumber of transactions skipped: 1 (0.001%)\ntps = 14000.000",
+             "unexpected skipped transaction report"),
+            ("RATE-LAG 42000 10 15", "RATE-LAG 42000 25 35", "schedule lag sample"),
+            ("RATE-LAG 42000 10 15", "RATE-LAG 41999 10 15", "schedule lag sample")):
+        require(old in log, f"missing offered mutation anchor {old}")
+        try:
+            list(measurements(log.replace(old, new, 1), digest, 30, True))
+        except ValueError as error:
+            require(reason in str(error), str(error))
+        else:
+            raise ValueError(f"missed offered control: {reason}")
+    print("offered wake selection reader controls passed")
+
 
 if __name__ == "__main__":
     if sys.argv[1:] == ["--selftest"]:
         selftest()
-    else:
-        _, serial, digest, seconds = sys.argv
-        rows = list(measurements(Path(serial).read_text(), digest, int(seconds)))
+    elif len(sys.argv) == 4 or len(sys.argv) == 5 and sys.argv[4] == "--offered":
+        _, serial, digest, seconds, *args = sys.argv
+        rows = list(measurements(Path(serial).read_text(), digest, int(seconds), bool(args)))
         writer = csv.DictWriter(sys.stdout, rows[0].keys(), delimiter="\t", lineterminator="\n")
         writer.writeheader()
         writer.writerows(rows)
+    else:
+        sys.exit("usage: read.py SERIAL_LOG F_SHA256 SECONDS [--offered] | --selftest")

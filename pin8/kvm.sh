@@ -3,9 +3,17 @@ set -euo pipefail
 test -c /dev/kvm
 seconds=${PIN8_SECONDS:-6}
 select_compare=${PIN8_SELECT_COMPARISON:-0}
+offered=${PIN8_SELECT_OFFERED:-0}
 case "$select_compare" in
     0) ;;
     1) test "$*" = 'base current E' ;;
+    *) exit 2 ;;
+esac
+case "$offered" in
+    0) ;;
+    1)
+        test "$select_compare" = 1
+        test "$seconds" = 30 ;;
     *) exit 2 ;;
 esac
 case "$seconds" in
@@ -21,9 +29,13 @@ chmod 755 rootfs/init
 cc -static -O2 -Wall -Wextra -pthread guest/share.c -o rootfs/bin/share
 echo "$*" > rootfs/cases
 printf '%s\n' "$seconds" > rootfs/pg-seconds
+printf '%s\n' "$offered" > rootfs/select-offered
 if test "$select_compare" -eq 1; then
     touch rootfs/select-comparison
     cc -static -O2 -Wall -Wextra -Werror schedcost/count.c -o rootfs/bin/sched-count
+fi
+if test "$offered" -eq 1; then
+    cp schedselect/rate-samples.awk rootfs/rate-samples.awk
 fi
 for tag in "$@"; do
     [[ $tag != E ]] || continue

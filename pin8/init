@@ -67,6 +67,29 @@ pg() {
 }
 pg -i -s 10 -q
 pg -S -s 10 -c 16 -j 4 -T 4
+target=0
+offered=0
+if test -r /select-offered; then offered=$(cat /select-offered); fi
+case "$offered" in 0|1) ;; *) exit 2 ;; esac
+if test "$offered" = 1; then
+    test "$select_compare" = 1
+    test "$seconds" = 30
+    grep -qx disabled "$s/state"
+    cal_seq=$(cat "$s/enable_seq")
+    pgbench --version | sed 's/^/PG-VERSION /'
+    set -- -n -S -s 10 -c 16 -j 4 -T 12 --exit-on-abort
+    printf 'RATE-CAL-WORKLOAD'
+    printf ' %s' "$@"
+    printf '\n'
+    pg "$@" > capacity
+    grep -qx disabled "$s/state"
+    echo "RATE-CAL-SEQ $cal_seq $(cat "$s/enable_seq")"
+    sed 's/^/RATE-CAL /' capacity
+    target=$(awk '/^tps = [0-9]+\.[0-9]+ / {count++; tps=$3}
+        END {if (count!=1 || tps<=0) exit 1; printf "%d\n", int(tps*35/100000)*1000}' capacity)
+    test "$target" -ge 1000
+    echo "PG-OFFERED $target"
+fi
 i=0
 case "$(cat /cases)" in
     'base move progress owner E')
@@ -134,13 +157,25 @@ for tag in $order; do
     if test "$select_compare" -eq 1; then
         echo "LOAD-SEQ $seq0 $(cat "$s/enable_seq")"
     fi
-    pg -n -S -s 10 -c 16 -j 4 -T 2 > warm
+    if test "$target" -gt 0; then
+        pg -n -S -s 10 -c 16 -j 4 -T 2 -R "$target" --exit-on-abort > warm
+        grep -q '^number of failed transactions: 0 (' warm
+    else
+        pg -n -S -s 10 -c 16 -j 4 -T 2 > warm
+    fi
+    set -- -n -S -s 10 -c 16 -j 4 -T "$seconds" -l --sampling-rate=0.10 --log-prefix="lat-$i"
+    if test "$target" -gt 0; then
+        set -- "$@" -R "$target" --exit-on-abort
+        printf 'PG-WORKLOAD'
+        printf ' %s' "$@"
+        printf '\n'
+    fi
     if test "$tag" != E; then
         snap > start
         if test "$select_compare" -eq 1; then cat "$s/root/events" > events0; fi
     fi
     head -1 /proc/stat > stat0
-    pg -n -S -s 10 -c 16 -j 4 -T "$seconds" -l --sampling-rate=0.10 --log-prefix="lat-$i" > summary
+    pg "$@" > summary
     head -1 /proc/stat > stat1
     if test "$tag" != E; then
         snap > end
@@ -153,13 +188,26 @@ for tag in $order; do
     fi
     cat stat0 stat1 summary
     # Compute quantiles after the measured interval. Samples stay in the guest.
-    awk 'NF >= 6 && $3 ~ /^[0-9]+$/ {print $3; next} {bad=1} END {exit bad+0}' lat-"$i".* > durations
+    if test "$target" -gt 0; then
+        set -- lat-"$i".*
+        test "$#" -eq 4
+        for log in "$@"; do test -s "$log"; done
+        awk -v lag_output=lags -f /rate-samples.awk "$@" > durations
+    else
+        awk 'NF >= 6 && $3 ~ /^[0-9]+$/ {print $3; next} {bad=1} END {exit bad+0}' lat-"$i".* > durations
+    fi
     sort -n durations > sorted
     n=$(wc -l < sorted)
     test "$n" -ge 1000
     awk -v n="$n" 'NR==int((99*n+99)/100) {a=$1}
         NR==int((999*n+999)/1000) {b=$1}
         END {if (n!=NR || a<=0 || b<a) exit 1; print "LATENCY", n, a, b}' sorted
+    if test "$target" -gt 0; then
+        sort -n lags > sorted-lags
+        awk -v n="$n" 'NR==int((99*n+99)/100) {a=$1}
+            NR==int((999*n+999)/1000) {b=$1}
+            END {if (n!=NR || a<0 || b<a) exit 1; print "RATE-LAG", n, a, b}' sorted-lags
+    fi
     grep -q 'number of failed transactions: 0 (' summary
     if test "$tag" != E; then
         grep -qx enabled "$s/state"
