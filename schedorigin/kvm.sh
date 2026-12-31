@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: GPL-2.0-only
 set -euo pipefail
 case "${1:?replica}" in
-    1) replica=1; period=127 ;;
-    2) replica=2; period=131 ;;
+    1) replica=1; period=127; modes=(free pinned) ;;
+    2) replica=2; period=131; modes=(pinned free) ;;
     *) exit 2 ;;
 esac
 test -c /dev/kvm
@@ -31,17 +31,26 @@ printf '%s\n' "$replica" > rootfs/replica
 printf '%s\n' "$period" > rootfs/origin-period
 (cd rootfs; find . -print0 | cpio --null -o -H newc | gzip -1 > ../boot.cpio.gz)
 sha256sum kernel-images/{kernel,config} boot.cpio.gz > result/kernel-image
-sudo -n timeout --kill-after=10s 1000s qemu-system-x86_64 -nodefaults -no-reboot -display none \
-    -serial stdio -monitor none -nic none -accel kvm -cpu host -smp 8 -m 4096 \
-    -kernel kernel-images/kernel -initrd boot.cpio.gz \
-    -append 'console=ttyS0,115200 quiet panic=1' 2>&1 |
-    tr -d '\r' | tee result/serial.log |
-    awk '/^PROFILE |^ORIGIN-PERIOD |^KERNEL |^MEASURE |^tps = |^DONE |^COST-FINISHED|^GUEST-EXIT|error|Error|ERROR|panic|failed|denied/ {print;fflush()}'
-grep -Fxq "COUNTER-BINARY $counter_digest  /bin/sched-count" result/serial.log
-grep -Fxq 'KERNEL 7.0.0-schedorigin x86_64' result/serial.log
 digest=$(sha256sum bin/base/scx_lertick | cut -d' ' -f1)
-python3 schedcost/read.py result/serial.log "$replica" "$digest" > result/windows.tsv
-python3 schedorigin/audit.py result/serial.log "$replica" "$digest" > result/origin.tsv
-python3 schedroute/read.py result/serial.log "$replica" "$digest" > result/routes.tsv
-python3 schedlock/read.py result/serial.log "$replica" "$digest" > result/locks.tsv
-cat result/locks.tsv
+printf '%s\n' "${modes[@]}" > result/boot-order
+for mode in "${modes[@]}"; do
+    dir="result/$mode"
+    mkdir "$dir"
+    echo "HOST-AFFINITY $mode"
+    sha256sum -c result/kernel-image
+    sudo -n timeout --kill-after=10s 1000s python3 schedlock/boot.py "$mode" "$dir/host-affinity.json" \
+        qemu-system-x86_64 -nodefaults -no-reboot -display none \
+        -serial stdio -monitor none -nic none -accel kvm -cpu host -smp 8 -m 4096 \
+        -kernel kernel-images/kernel -initrd boot.cpio.gz \
+        -append 'console=ttyS0,115200 quiet panic=1' 2>&1 |
+        tr -d '\r' | tee "$dir/serial.log" |
+        awk '/^PROFILE |^ORIGIN-PERIOD |^KERNEL |^MEASURE |^tps = |^DONE |^COST-FINISHED|^GUEST-EXIT|error|Error|ERROR|panic|failed|denied/ {print;fflush()}'
+    grep -Fxq "COUNTER-BINARY $counter_digest  /bin/sched-count" "$dir/serial.log"
+    grep -Fxq 'KERNEL 7.0.0-schedorigin x86_64' "$dir/serial.log"
+    test -s "$dir/host-affinity.json"
+    python3 schedcost/read.py "$dir/serial.log" "$replica" "$digest" > "$dir/windows.tsv"
+    python3 schedorigin/audit.py "$dir/serial.log" "$replica" "$digest" > "$dir/origin.tsv"
+    python3 schedroute/read.py "$dir/serial.log" "$replica" "$digest" > "$dir/routes.tsv"
+    python3 schedlock/read.py "$dir/serial.log" "$replica" "$digest" > "$dir/locks.tsv"
+done
+python3 schedlock/boot.py --check-pair result/{free,pinned}/host-affinity.json
