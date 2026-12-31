@@ -286,7 +286,20 @@ static void read_barrier(void)
 }
 
 /* the cpumask kfuncs */
+#ifdef COUNT_MASK_TESTS
+static u32 host_mask_tests;
+
+static bool host_test_cpu(u32 cpu, const struct cpumask *mask)
+{
+	host_mask_tests++;
+	return cpu < host_n && test_cpu(cpu, mask);
+}
+#define bpf_cpumask_test_cpu(c, m) host_test_cpu((c), (m))
+#else
 #define bpf_cpumask_test_cpu(c, m) test_cpu((c), (m))
+#endif
+static u32 host_mask_word_bytes __attribute__((unused)) = 8;
+#define bpf_core_field_size(field) host_mask_word_bytes
 #define cast_mask(m) ((const struct cpumask *)(m))
 
 static struct bpf_cpumask *bpf_cpumask_create(void)

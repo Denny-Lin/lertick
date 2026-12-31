@@ -111,9 +111,9 @@ PYTHON
   fi
   cp long-"$tag"/clean.out "result/$tag-long.txt"
   (cd scx && cargo fmt --check -p scx_lertick)
-  if [ "$arm" = barrierreg ] || [ "$arm" = slotfirst ] || [ "$arm" = cpuslots ]; then
+  if [ "$arm" = barrierreg ] || [ "$arm" = slotfirst ] || [ "$arm" = cpuslots ] || [ "$arm" = maskword ]; then
     cargo_log="result/$tag.cargo.jsonl"
-    if [ "$arm" = slotfirst ] || [ "$arm" = cpuslots ]; then
+    if [ "$arm" = slotfirst ] || [ "$arm" = cpuslots ] || [ "$arm" = maskword ]; then
       (cd scx && cargo clean --release -p scx_lertick)
     fi
     if ! (cd scx && cargo build --release --locked -p scx_lertick \
@@ -131,6 +131,9 @@ PYTHON
         "$obj" > "result/$tag.list-find"
     elif [ "$arm" = cpuslots ]; then
       llvm-objdump-20 -r "$obj" > "result/$tag.relocs"
+    elif [ "$arm" = maskword ]; then
+      cp "$obj" "result/$tag.bpf.o"
+      llvm-objdump-20 -dr --section=.text "$obj" > "result/$tag.dis"
     else
       llvm-objcopy-20 --dump-section ".text=result/$tag.text" "$obj" "$tag.copy.o"
       llvm-objdump-20 -d --section=.text "$obj" > "result/$tag.dis"
@@ -144,7 +147,7 @@ PYTHON
   fi
   (cd scx && cargo test --release --locked -p scx_lertick)
   cp scx/target/release/scx_lertick bin/"$tag"/
-  if [ "$arm" = barrierreg ] || [ "$arm" = slotfirst ] || [ "$arm" = cpuslots ]; then
+  if [ "$arm" = barrierreg ] || [ "$arm" = slotfirst ] || [ "$arm" = cpuslots ] || [ "$arm" = maskword ]; then
     printf '%s  %s\n' "${checked%% *}" "bin/$tag/scx_lertick" | sha256sum -c -
   fi
   sha256sum "$tag.c" bin/"$tag"/scx_lertick | tee -a result/hashes
@@ -154,4 +157,7 @@ test "$(sha256sum bin/*/* | cut -c1-64 | sort -u | wc -l)" = 2
 git -C scx diff -- scheds/experimental/scx_lertick > "result/$arm.diff"
 if [ "$arm" = cpuslots ]; then
   bash cpuslots/check.sh
+fi
+if [ "$arm" = maskword ]; then
+  bash maskword/check.sh
 fi

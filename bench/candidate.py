@@ -582,7 +582,33 @@ def cpuslots(src):
     return hot.replace(needle, "nr_cpu_slots") + tail
 
 
+def maskword(src):
+    marker = "/*\n * Whether @p, allowed on at least as many CPUs as are possible,"
+    src = replace(src, marker, """/*
+ * Test the first mask word directly when it covers every CPU ID.
+ * The kernel's word size can differ from the BPF target's word size.
+ */
+static __always_inline bool head_on_cpu(u32 cpu, const struct cpumask *mask)
+{
+	u32 limit = nr_cpu_slots;
+
+	if (bpf_core_field_size(mask->bits[0]) == sizeof(u64) &&
+	    limit <= 64 && cpu < limit)
+		return READ_ONCE(mask->bits[0]) & (1ULL << (cpu & 63));
+	return bpf_cpumask_test_cpu(cpu, mask);
+}
+
+""" + marker)
+    test = "!bpf_cpumask_test_cpu(cpu, p->cpus_ptr) ||\n"
+    disabled = "(p->migration_disabled && scx_bpf_task_cpu(p) != cpu)"
+    if src.count(test) != 2 or src.count(disabled) != 2:
+        raise ValueError("unexpected dispatch eligibility sites")
+    src = src.replace(test, "!head_on_cpu(cpu, READ_ONCE(p->cpus_ptr)) ||\n")
+    return src.replace(disabled, "(READ_ONCE(p->migration_disabled) && scx_bpf_task_cpu(p) != cpu)")
+
+
 variants = {
+    'maskword': maskword,
     'cpuslots': cpuslots,
     'slotfirst': slotfirst,
     'loopwalk': loopwalk,
