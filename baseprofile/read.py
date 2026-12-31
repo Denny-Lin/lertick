@@ -19,7 +19,7 @@ KERNEL_FRAME = re.compile(
     r"^[ \t]*([a-f0-9]+)[ \t]+([A-Za-z_]\S*)[ \t]+\(\[kernel\.kallsyms\]\)", re.M
 )
 SECOND = 1_000_000_000
-PERIOD = 5_000_000
+PERIOD = 20_000_000
 BUSY = (0, 1, 2, 5, 6)
 
 

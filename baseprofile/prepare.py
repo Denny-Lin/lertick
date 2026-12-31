@@ -22,14 +22,14 @@ done
 awk '$1 !~ /^0+$/ && $3 == "schedule" {found=1} END {exit !found}' /proc/kallsyms
 set -o pipefail
 profile() {
-    /bin/guest-perf record -a -C 0-7 -e cpu-clock -c 5000000 -P -m 256 \
-        --clockid mono --call-graph fp -o "$1" -- taskset 0xf /usr/bin/setpriv \
+    /bin/guest-perf record -a -C 0-7 -e cpu-clock -c 20000000 -P -m 256 \
+        --clockid mono --call-graph fp,32 -o "$1" -- taskset 0xf /usr/bin/setpriv \
         --reuid=1000 --regid=1000 --clear-groups /usr/lib/postgresql/18/bin/pgbench \
         -h /tmp/pg -n -S -s 10 -c 16 -j 4 -T "$2" -l --sampling-rate=0.10 \
         --log-prefix="$3" postgres
 }
 stacks() {
-    /bin/guest-perf script -i "$1" --ns --show-lost-events \
+    /bin/guest-perf script -i "$1" --ns --show-lost-events --no-inline \
         -F comm,pid,tid,cpu,misc,time,event,period,ip,sym,dso
 }
 profile perf-preflight.data 1 preflight-lat > perf-preflight.pgbench

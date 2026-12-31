@@ -24,7 +24,7 @@ def expected_rows(replica):
 
 
 @cache
-def stack_records(row, cpus=8, period=5_000_000, extra="", stale_cpu=-1,
+def stack_records(row, cpus=8, period=20_000_000, extra="", stale_cpu=-1,
                   short_cpu=-1, symbol="load"):
     sample = "".join(
         f"postgres 54/54 [{cpu:03d}] K "

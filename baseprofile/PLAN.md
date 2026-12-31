@@ -20,7 +20,10 @@ quantiles, sampling tool and JIT symbol receipts, raw lost-event checks
 and compressed symbolized CPU callchains. Each profile reports sample
 counts and timestamp spans by CPU. Attribute each sample once and
 report idle, unknown and callback/JIT attribution separately, with
-counts per completed transaction. Software CPU-clock timer samples
+counts per completed transaction. Use a 20 ms software CPU-clock period
+with frame-pointer unwinding capped at 32 frames per sample and no inline
+expansion.
+Software CPU-clock timer samples
 can miss long IRQ-disabled intervals. Use them to find sampled CPU
 contexts, without extrapolating their weights to missing CPU time
 or to the full gap. Profile accounting includes setup and teardown.
