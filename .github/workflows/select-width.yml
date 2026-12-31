@@ -1,8 +1,8 @@
-name: Compare wake placement at an offered PostgreSQL rate
+name: Compare offered wake placement at two guest CPU counts
 on:
   push:
-    branches: ['bench/lertick-select-offered-1231']
-    paths: ['.github/workflows/select-offered.yml', 'pin8/init', 'pin8/kvm.sh', 'schedselect/*.py', 'schedselect/*.awk', 'schedselect/*.sh']
+    branches: ['bench/lertick-select-width-1231']
+    paths: ['.github/workflows/select-width.yml', 'pin8/init', 'pin8/kvm.sh', 'schedselect/*.py', 'schedselect/*.awk', 'schedselect/*.sh']
 permissions:
   contents: read
   actions: read
@@ -13,7 +13,7 @@ jobs:
       matrix:
         replica: [1, 2]
     runs-on: ubuntu-26.04
-    timeout-minutes: 32
+    timeout-minutes: 52
     env:
       BPF_CLANG: clang-20
       CARGO_INCREMENTAL: '0'
@@ -58,20 +58,21 @@ jobs:
           cp scx/target/release/scx_lertick bin/base/
           printf '%s\n' '592285a8669ad5927d928c5e396ddca519ebd2edf633028d6760cf7b9cbcdb03  bin/base/scx_lertick' | sha256sum -c -
           cc -Wall -Wextra -Werror -O2 bench/snap.c -lbpf -o snap
-          sha256sum src/bpf/main.bpf.c bin/base/scx_lertick pin8/{kvm.sh,init} schedselect/{read.py,rate-samples.awk,check-rate.sh} > result/hashes
+          sha256sum src/bpf/main.bpf.c bin/base/scx_lertick pin8/{kvm.sh,init} schedselect/{read.py,rate-samples.awk,check-rate.sh,width.sh} > result/hashes
           python3 schedselect/read.py --selftest
           bash -n pin8/kvm.sh
           /usr/bin/busybox sh -n pin8/init
           /usr/bin/busybox sh schedselect/check-rate.sh
-      - name: Compare learned and fixed wake placement under offered load
-        run: |
-          set -euo pipefail
-          bash pin8/kvm.sh base current E
-          digest=$(sha256sum bin/base/scx_lertick | cut -d' ' -f1)
-          python3 schedselect/read.py result/serial.log "$digest" "$PIN8_SECONDS" --offered > result/windows.tsv
+      - name: Compare learning and fixed selection at both guest widths
+        env:
+          REPLICA: ${{ matrix.replica }}
+        run: bash schedselect/width.sh "$REPLICA"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: select-offered-${{ matrix.replica }}
-          path: result
+          name: select-width-${{ matrix.replica }}
+          path: |
+            result
+            cpus-4/result
+            cpus-8/result
           retention-days: 30

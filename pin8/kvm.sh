@@ -4,6 +4,7 @@ test -c /dev/kvm
 seconds=${PIN8_SECONDS:-6}
 select_compare=${PIN8_SELECT_COMPARISON:-0}
 offered=${PIN8_SELECT_OFFERED:-0}
+guest_cpus=${PIN8_GUEST_CPUS:-8}
 case "$select_compare" in
     0) ;;
     1) test "$*" = 'base current E' ;;
@@ -14,6 +15,11 @@ case "$offered" in
     1)
         test "$select_compare" = 1
         test "$seconds" = 30 ;;
+    *) exit 2 ;;
+esac
+case "$guest_cpus" in
+    4) test "$offered" = 1 ;;
+    8) ;;
     *) exit 2 ;;
 esac
 case "$seconds" in
@@ -30,6 +36,7 @@ cc -static -O2 -Wall -Wextra -pthread guest/share.c -o rootfs/bin/share
 echo "$*" > rootfs/cases
 printf '%s\n' "$seconds" > rootfs/pg-seconds
 printf '%s\n' "$offered" > rootfs/select-offered
+printf '%s\n' "$guest_cpus" > rootfs/guest-cpus
 if test "$select_compare" -eq 1; then
     touch rootfs/select-comparison
     cc -static -O2 -Wall -Wextra -Werror schedcost/count.c -o rootfs/bin/sched-count
@@ -76,7 +83,7 @@ fi
 sha256sum "$kernel" boot.cpio.gz | tee result/kernel
 # Use only the guest's initramfs. No disks, network or host directories.
 sudo -n timeout "$timeout_seconds" qemu-system-x86_64 -nodefaults -no-reboot -display none \
-    -serial stdio -monitor none -nic none -accel kvm -cpu host -smp 8 -m 4096 \
+    -serial stdio -monitor none -nic none -accel kvm -cpu host -smp "$guest_cpus" -m 4096 \
     -kernel "$kernel" -initrd boot.cpio.gz \
     -append 'console=ttyS0,115200 quiet panic=1' \
     | tr -d '\r' | tee result/serial.log | awk '/^MEASURE |^LATENCY |^tps = |^DONE |^SHARE-|^GUEST-|[Ii]nvalid|too large|error|Error|failed|panic|not found|denied/ {print;fflush()}'

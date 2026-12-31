@@ -25,7 +25,11 @@ ln -s /proc/self/fd /dev/fd
 cd /tmp
 s=/sys/kernel/sched_ext
 uname -mr
-test "$(cat /sys/devices/system/cpu/online)" = 0-7
+guest_cpus=8
+if test -r /guest-cpus; then guest_cpus=$(cat /guest-cpus); fi
+case "$guest_cpus" in 4|8) ;; *) exit 2 ;; esac
+guest_range="0-$((guest_cpus - 1))"
+test "$(cat /sys/devices/system/cpu/online)" = "$guest_range"
 test -r /sys/kernel/btf/vmlinux
 grep '^flags' /proc/cpuinfo | head -1 | grep -q 'hypervisor'
 set +x
@@ -40,8 +44,8 @@ mask=0xf
 allowed=0-3
 if test -r /select-comparison; then
     select_compare=1
-    mask=0xff
-    allowed=0-7
+    mask=$(printf '0x%x' "$(((1 << guest_cpus) - 1))")
+    allowed=$guest_range
     possible=$(cat /sys/devices/system/cpu/possible)
     test "$possible" = "$allowed"
     echo "POSSIBLE-CPUS $possible"
@@ -71,6 +75,7 @@ target=0
 offered=0
 if test -r /select-offered; then offered=$(cat /select-offered); fi
 case "$offered" in 0|1) ;; *) exit 2 ;; esac
+if test "$guest_cpus" -eq 4; then test "$offered" = 1; fi
 if test "$offered" = 1; then
     test "$select_compare" = 1
     test "$seconds" = 30

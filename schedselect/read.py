@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Check the same-binary full-affinity PostgreSQL placement comparison."""
+from argparse import ArgumentParser
 import csv
 from decimal import Decimal
 import json
@@ -87,14 +88,16 @@ def rate_values(block, row, target, tps, tx, p99, p999, sample):
                 mean_lag_ms=avg, max_lag_ms=max_ms)
 
 
-def measurements(text, digest, seconds, offered=False):
+def measurements(text, digest, seconds, offered=False, cpus=8):
     require(re.fullmatch("[0-9a-f]{64}", digest) and seconds in (6, 30), "build or duration")
+    require(cpus == 8 or cpus == 4 and offered, "guest CPU count")
+    cpu_range = f"0-{cpus - 1}"
     boot, *blocks = re.split(r"^MEASURE ", text, flags=re.M)
     for marker, expected in (
             ("PG-SECONDS", str(seconds)), ("SELECT-COMPARISON", "1"),
-            ("POSSIBLE-CPUS", "0-7"), ("OBSERVER-PERIOD", "0")):
+            ("POSSIBLE-CPUS", cpu_range), ("OBSERVER-PERIOD", "0")):
         require(unique(boot, rf"^{marker} ([^\n]*)$") == expected, marker)
-    require(unique(boot, r"^Cpus_allowed_list:[ \t]*([^\n]*)$") == "0-7", "PG affinity")
+    require(unique(boot, r"^Cpus_allowed_list:[ \t]*([^\n]*)$") == cpu_range, "PG affinity")
     unique(boot, r"^(7\.0\.0-schedorigin x86_64)$")
     hz = int(unique(boot, r"^GUEST-HZ (\d+)$"))
     require(0 < hz <= 10000, "CPU clock tick rate")
@@ -139,12 +142,12 @@ def measurements(text, digest, seconds, offered=False):
                     "BPF map identity")
             maps.add(ident)
             a, b = before["data"], after["data"]
-            require(len(a) == len(b) == 72 and all(
+            require(len(a) == len(b) == 9 * cpus and all(
                 len(r) == 1 and type(r[0]) is int and 0 <= r[0] < 2**64 for r in [*a, *b]),
                 "BPF counter shape")
             delta = [v[0] - u[0] for u, v in zip(a, b, strict=True)]
-            require(min(delta) >= 0 and sum(delta[8:16]) > 0, "BPF counter progress")
-            attempts, found = sum(delta[56:64]), sum(delta[64:72])
+            require(min(delta) >= 0 and sum(delta[cpus:2 * cpus]) > 0, "BPF counter progress")
+            attempts, found = sum(delta[7 * cpus:8 * cpus]), sum(delta[8 * cpus:])
             require(found <= attempts and (tag == "base" or attempts == 0), "idle action count")
             if tag == "base":
                 learned_attempts += attempts
@@ -178,11 +181,12 @@ def measurements(text, digest, seconds, offered=False):
     require(learned_attempts > 0, "no learned idle attempts")
 
 
-def fixture(digest, learn_attempt=1, offered=False):
+def fixture(digest, learn_attempt=1, offered=False, cpus=8, learn_found=0):
     seconds, tps = (30, 14000) if offered else (6, 4000)
     tx = seconds * tps
     rows = ["7.0.0-schedorigin x86_64", f"PG-SECONDS {seconds}", "SELECT-COMPARISON 1",
-            "POSSIBLE-CPUS 0-7", "Cpus_allowed_list:\t0-7", "GUEST-HZ 100", "OBSERVER-PERIOD 0"]
+            f"POSSIBLE-CPUS 0-{cpus - 1}", f"Cpus_allowed_list:\t0-{cpus - 1}",
+            "GUEST-HZ 100", "OBSERVER-PERIOD 0"]
     if offered:
         rows += ["PG-VERSION pgbench (PostgreSQL) 18.7", "RATE-CAL-SEQ 0 0",
                  "RATE-CAL-WORKLOAD -n -S -s 10 -c 16 -j 4 -T 12 --exit-on-abort",
@@ -203,8 +207,11 @@ def fixture(digest, learn_attempt=1, offered=False):
                      "EXIT: unregistered from user space"]
             for edge in ("BEFORE", "AFTER"):
                 rows += [f"EVENT {edge} {event} 0" for event in sorted(EVENTS)]
-            got = [[0]] * 8 + [[7]] * 8 + [[0]] * 40 + [[learn_attempt * (tag == "base")]] * 8 + [[0]] * 8
-            rows += [json.dumps({"stats": {"id": seq, "data": data}}) for data in ([[0]] * 72, got)]
+            got = [[0]] * cpus + [[7]] * cpus + [[0]] * (5 * cpus)
+            got += [[learn_attempt * (tag == "base")]] * cpus + [[0]] * cpus
+            got[8 * cpus] = [learn_found * (tag == "base")]
+            rows += [json.dumps({"stats": {"id": seq, "data": data}})
+                     for data in ([[0]] * (9 * cpus), got)]
         rows += ["cpu  0 0 0 0 0 0 0 0 0 0", "cpu  5 0 2 20 0 0 1 3 0 0",
                  f"duration: {seconds} s", "transaction type: <builtin: select only>",
                  "scaling factor: 10",
@@ -291,15 +298,38 @@ def selftest():
             raise ValueError(f"missed offered control: {reason}")
     print("offered wake selection reader controls passed")
 
+    compact = fixture(digest, offered=True, cpus=4, learn_found=2)
+    smaller = list(measurements(compact, digest, 30, True, 4))
+    require(len(smaller) == 32 and smaller[1]["idle_first"] == 4 and
+            smaller[1]["idle_found"] == 2 and smaller[4]["idle_found"] == 0, "four-CPU fixture")
+    for bad, why in (
+            (fixture(digest, offered=True, cpus=4, learn_found=5), "idle action count"),
+            (compact.replace("POSSIBLE-CPUS 0-3", "POSSIBLE-CPUS 0-7", 1), "POSSIBLE-CPUS"),
+            (compact.replace("Cpus_allowed_list:\t0-3", "Cpus_allowed_list:\t0-2", 1), "PG affinity"),
+            (log.replace("POSSIBLE-CPUS 0-7", "POSSIBLE-CPUS 0-3", 1).replace(
+                "Cpus_allowed_list:\t0-7", "Cpus_allowed_list:\t0-3", 1), "BPF counter shape")):
+        try:
+            list(measurements(bad, digest, 30, True, 4))
+        except ValueError as error:
+            require(why in str(error), str(error))
+        else:
+            raise ValueError(f"missed four-CPU control: {why}")
+    print("four-CPU offered selection reader controls passed")
+
 
 if __name__ == "__main__":
     if sys.argv[1:] == ["--selftest"]:
         selftest()
-    elif len(sys.argv) == 4 or len(sys.argv) == 5 and sys.argv[4] == "--offered":
-        _, serial, digest, seconds, *args = sys.argv
-        rows = list(measurements(Path(serial).read_text(), digest, int(seconds), bool(args)))
+    else:
+        parser = ArgumentParser(description=__doc__)
+        parser.add_argument("serial", type=Path)
+        parser.add_argument("digest")
+        parser.add_argument("seconds", type=int)
+        parser.add_argument("--offered", action="store_true")
+        parser.add_argument("--cpus", type=int, choices=(4, 8), default=8)
+        opts = parser.parse_args()
+        rows = list(measurements(opts.serial.read_text(), opts.digest, opts.seconds,
+                                 opts.offered, opts.cpus))
         writer = csv.DictWriter(sys.stdout, rows[0].keys(), delimiter="\t", lineterminator="\n")
         writer.writeheader()
         writer.writerows(rows)
-    else:
-        sys.exit("usage: read.py SERIAL_LOG F_SHA256 SECONDS [--offered] | --selftest")
