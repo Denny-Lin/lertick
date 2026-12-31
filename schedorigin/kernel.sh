@@ -35,13 +35,29 @@ done
     pahole --version
 } > kernel-evidence/toolchain
 python3 schedorigin/patch.py
+sed '/^#include <linux\//d' schedorigin/schedorigin.h > kernel-evidence/gate-header.h
+sed -n 's/^[[:blank:]]*struct origin_stamp origin = \(.*ORIGIN_DSQ.*\);$/\1/p' \
+    linux-lab/kernel/sched/ext.c > kernel-evidence/gate-expression.h
+test "$(wc -l < kernel-evidence/gate-expression.h)" -eq 1
+cc -Wall -Wextra -Werror -Ikernel-evidence schedroute/gate.c -o gate
+./gate | tee kernel-evidence/gate.log
+# Observe the rejection if the nested site starts consulting the global switch.
+printf '%s\n' 'origin_begin(ORIGIN_DSQ)' > kernel-evidence/gate-fault.h
+sed 's/"gate-expression.h"/"gate-fault.h"/' schedroute/gate.c > gate-fault.c
+cc -Wall -Wextra -Werror -Wno-unused-parameter -Ikernel-evidence gate-fault.c -o gate-fault
+gate_rc=0
+./gate-fault > kernel-evidence/gate-fault.log || gate_rc=$?
+test "$gate_rc" -eq 51
+grep -Fx 'lost nested move after disabling observer' kernel-evidence/gate-fault.log
+grep -Fx 'counted a nested move from before observer start' kernel-evidence/gate-fault.log
 git -C linux-lab add -N kernel/sched/{schedorigin.c,schedorigin.h}
 git -C linux-lab diff --check
 git -C linux-lab diff --name-only > kernel-evidence/changed-files
 printf '%s\n' kernel/sched/{Makefile,core.c,ext.c,schedorigin.c,schedorigin.h} |
     cmp - kernel-evidence/changed-files
 git -C linux-lab diff > kernel-evidence/observer.diff
-sha256sum schedorigin/{patch.py,schedorigin.c,schedorigin.h,kernel.sh} > kernel-evidence/observer-hashes
+sha256sum schedorigin/{patch.py,schedorigin.c,schedorigin.h,kernel.sh} \
+    schedroute/gate.c > kernel-evidence/observer-hashes
 make -C linux-lab O="$out" -j"$(nproc)" prepare > kernel-evidence/prepare.log 2>&1 || {
     tail -100 kernel-evidence/prepare.log
     exit 1

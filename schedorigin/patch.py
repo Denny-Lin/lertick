@@ -50,21 +50,63 @@ for match, kind in reversed(list(zip(calls, ("ORIGIN_CONSUME", "ORIGIN_DSQ", "OR
                                     strict=True))):
     indent, call = match.groups()
     call = call.replace("\n", "\n\t")
-    block = (f"{indent}{{\n{indent}\tstruct origin_stamp origin = origin_begin({kind});\n"
+    timer = ("origin_begin_period(ORIGIN_DSQ, period)" if kind == "ORIGIN_DSQ"
+             else f"origin_begin({kind})")
+    block = (f"{indent}{{\n{indent}\tstruct origin_stamp origin = {timer};\n"
              f"\n{indent}\t{call}\n"
              f"{indent}\torigin_end({kind}, origin);\n{indent}}}")
     text = text[:match.start()] + block + text[match.end():]
+text = replace_once(text, """static bool scx_dsq_move(struct bpf_iter_scx_dsq_kern *kit,
+			 struct task_struct *p, u64 dsq_id, u64 enq_flags)
+{""", """static bool scx_dsq_move(struct bpf_iter_scx_dsq_kern *kit,
+			 struct task_struct *p, u64 dsq_id, u64 enq_flags,
+			 enum origin_route *route, u32 period)
+{""")
+text = replace_once(text, """					 struct scx_dispatch_q *dst_dsq)
+{
+	struct rq *src_rq = task_rq(p), *dst_rq;""", """					 struct scx_dispatch_q *dst_dsq,
+					 u32 period)
+{
+	struct rq *src_rq = task_rq(p), *dst_rq;""")
+text = replace_once(text, """	in_balance = this_rq->scx.flags & SCX_RQ_IN_BALANCE;
+
+	if (in_balance) {""", """	in_balance = this_rq->scx.flags & SCX_RQ_IN_BALANCE;
+	if (route) {
+		if (!in_balance)
+			*route = MOVE_EXTERNAL_FAIL;
+		else
+			*route = this_rq == src_rq ? MOVE_LOCAL_FAIL : MOVE_REMOTE_FAIL;
+	}
+
+	if (in_balance) {""")
+text = replace_once(text, """	locked_rq = move_task_between_dsqs(sch, p, enq_flags, src_dsq, dst_dsq);
+	dispatched = true;""", """	locked_rq = move_task_between_dsqs(sch, p, enq_flags, src_dsq, dst_dsq, period);
+	if (route) {
+		if (!in_balance)
+			*route = locked_rq != src_rq ? MOVE_EXTERNAL_TRANSFER : MOVE_EXTERNAL_SAME;
+		else if (locked_rq != src_rq)
+			*route = MOVE_REMOTE_TRANSFER;
+		else
+			*route = this_rq == src_rq ? MOVE_LOCAL_DONE : MOVE_REMOTE_SAME;
+	}
+	dispatched = true;""")
 text = replace_once(text, """{
 	return scx_dsq_move((struct bpf_iter_scx_dsq_kern *)it__iter,
 			    p, dsq_id, enq_flags);
 }""", """{
 	struct origin_stamp origin = origin_begin(ORIGIN_KFUNC);
+	enum origin_route route = MOVE_REJECT_EARLY;
 	bool moved;
 
 	moved = scx_dsq_move((struct bpf_iter_scx_dsq_kern *)it__iter,
-			     p, dsq_id, enq_flags);
-	origin_end(ORIGIN_KFUNC, origin);
+			     p, dsq_id, enq_flags,
+			     origin.emitter >= 0 ? &route : NULL, origin.period);
+	if (origin.emitter >= 0)
+		origin_finish_move(route, origin);
 	return moved;
+}""")
+text = replace_once(text, """			    p, dsq_id, enq_flags | SCX_ENQ_DSQ_PRIQ);
+}""", """			    p, dsq_id, enq_flags | SCX_ENQ_DSQ_PRIQ, NULL, 0);
 }""")
 path.write_text(text)
 path = SCHED / "Makefile"

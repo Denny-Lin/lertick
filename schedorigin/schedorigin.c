@@ -33,6 +33,7 @@ struct origin_stats {
 
 struct origin_cpu {
 	struct origin_stats path[ORIGIN_PATHS];
+	struct origin_stats moves[MOVE_ROUTES];
 };
 
 static DEFINE_PER_CPU(struct origin_cpu, origin_cpus);
@@ -44,6 +45,18 @@ static const char *const path_names[] = {
 	[ORIGIN_DSQ] = "remote_dsq",
 	[ORIGIN_CONSUME] = "remote_consume",
 	[ORIGIN_LOCAL] = "remote_local",
+};
+
+static const char *const move_names[] = {
+	[MOVE_REJECT_EARLY] = "reject_early",
+	[MOVE_LOCAL_FAIL] = "local_fail",
+	[MOVE_REMOTE_FAIL] = "remote_fail",
+	[MOVE_EXTERNAL_FAIL] = "external_fail",
+	[MOVE_LOCAL_DONE] = "local_done",
+	[MOVE_REMOTE_TRANSFER] = "remote_transfer",
+	[MOVE_REMOTE_SAME] = "remote_same",
+	[MOVE_EXTERNAL_TRANSFER] = "external_transfer",
+	[MOVE_EXTERNAL_SAME] = "external_same",
 };
 
 static bool read_edge(int cpu, struct origin_edge *edge)
@@ -68,7 +81,7 @@ static bool elapsed(const struct origin_edge *a, const struct origin_edge *b,
 
 struct origin_stamp origin_begin_sample(enum origin_path path, u32 period)
 {
-	struct origin_stamp stamp = { .cpu = -1 };
+	struct origin_stamp stamp = { .cpu = -1, .emitter = -1 };
 	struct origin_edge left, right;
 	struct origin_stats *stats;
 	u64 wall, steal;
@@ -79,6 +92,8 @@ struct origin_stamp origin_begin_sample(enum origin_path path, u32 period)
 		return stamp;
 	}
 	cpu = raw_smp_processor_id();
+	stamp.emitter = cpu;
+	stamp.period = period;
 	stats = &per_cpu(origin_cpus, cpu).path[path];
 	stats->calls++;
 	if (stats->previous_period != period) {
@@ -91,6 +106,7 @@ struct origin_stamp origin_begin_sample(enum origin_path path, u32 period)
 	}
 	stats->until_sample = period - 1;
 	stats->selected++;
+	stamp.selected = true;
 	if (read_edge(cpu, &left) && read_edge(cpu, &right) &&
 	    elapsed(&left, &right, &wall, &steal)) {
 		stats->calibration++;
@@ -104,7 +120,16 @@ struct origin_stamp origin_begin_sample(enum origin_path path, u32 period)
 	return stamp;
 }
 
-void origin_finish_sample(enum origin_path path, struct origin_stamp stamp)
+static void add_time(struct origin_stats *stats, u64 wall, u64 steal)
+{
+	stats->accepted++;
+	stats->wall_ns += wall;
+	stats->steal_ns += steal;
+	stats->active_ns += wall - steal;
+}
+
+static void finish_sample(enum origin_path path, struct origin_stamp stamp,
+			  struct origin_stats *move)
 {
 	struct origin_stats *stats;
 	struct origin_edge end;
@@ -119,12 +144,38 @@ void origin_finish_sample(enum origin_path path, struct origin_stamp stamp)
 	if (!read_edge(stamp.cpu, &end) ||
 	    !elapsed(&stamp.start, &end, &wall, &steal)) {
 		stats->rejected++;
+		if (move)
+			move->rejected++;
 		return;
 	}
-	stats->accepted++;
-	stats->wall_ns += wall;
-	stats->steal_ns += steal;
-	stats->active_ns += wall - steal;
+	add_time(stats, wall, steal);
+	if (move)
+		add_time(move, wall, steal);
+}
+
+void origin_finish_sample(enum origin_path path, struct origin_stamp stamp)
+{
+	finish_sample(path, stamp, NULL);
+}
+
+void origin_finish_move(enum origin_route route, struct origin_stamp stamp)
+{
+	struct origin_stats *move;
+
+	if (unlikely(!irqs_disabled() || in_nmi() ||
+		     stamp.emitter != raw_smp_processor_id())) {
+		atomic64_inc(&escaped);
+		return;
+	}
+	move = &this_cpu_ptr(&origin_cpus)->moves[route];
+	if (stamp.cpu >= 0)
+		finish_sample(ORIGIN_KFUNC, stamp, move);
+	move->calls++;
+	if (!stamp.selected)
+		return;
+	move->selected++;
+	if (stamp.cpu < 0)
+		move->rejected++;
 }
 
 static void origin_copy_cpu(void *snapshots)
@@ -138,7 +189,7 @@ static void origin_copy_cpu(void *snapshots)
 static int origin_show(struct seq_file *file, void *unused)
 {
 	struct origin_cpu *snapshots;
-	int cpu, path;
+	int cpu, path, kind;
 
 	(void)unused;
 	if (READ_ONCE(schedorigin_period))
@@ -161,6 +212,14 @@ static int origin_show(struct seq_file *file, void *unused)
 				   p->calls, p->unsafe, p->selected, p->accepted,
 				   p->rejected, p->wall_ns, p->steal_ns, p->active_ns,
 				   p->calibration, p->calibration_ns);
+		}
+		for (kind = 0; kind < MOVE_ROUTES; kind++) {
+			const struct origin_stats *p = &snapshots[cpu].moves[kind];
+
+			seq_printf(file, "MOVE %d %s %llu %llu %llu %llu %llu %llu %llu\n",
+				   cpu, move_names[kind], p->calls, p->selected,
+				   p->accepted, p->rejected, p->wall_ns,
+				   p->steal_ns, p->active_ns);
 		}
 	}
 	cpus_read_unlock();
