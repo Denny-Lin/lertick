@@ -44,4 +44,5 @@ python3 schedcost/read.py result/serial.log "$replica" "$digest" > result/window
 python3 schedorigin/audit.py result/serial.log "$replica" "$digest" > result/origin.tsv
 python3 schedroute/read.py result/serial.log "$replica" "$digest" > result/routes.tsv
 python3 schedlock/read.py result/serial.log "$replica" "$digest" > result/locks.tsv
-cat result/locks.tsv
+python3 schedmiss/read.py result/serial.log "$replica" "$digest" > result/misses.tsv
+wc -l result/{locks,misses}.tsv

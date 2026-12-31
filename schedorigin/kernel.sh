@@ -35,7 +35,20 @@ done
     gcc --version
     pahole --version
 } > kernel-evidence/toolchain
-python3 schedlock/patch.py
+python3 schedmiss/patch.py
+sed -n '/^enum origin_miss {$/,/^};$/p' linux-lab/kernel/sched/schedorigin.h > kernel-evidence/miss-reasons.h
+sed -n '/^static __always_inline enum origin_miss$/,/^}$/p' linux-lab/kernel/sched/ext.c > kernel-evidence/miss-predicate.h
+test -s kernel-evidence/miss-reasons.h
+test -s kernel-evidence/miss-predicate.h
+cc -Wall -Wextra -Werror -Ikernel-evidence schedmiss/predicate.c -o miss-predicate
+./miss-predicate | tee kernel-evidence/miss-predicate.log
+sed 's/return MISS_MEMBERSHIP;/return MISS_SEQUENCE;/' kernel-evidence/miss-predicate.h > kernel-evidence/miss-fault.h
+sed 's/"miss-predicate.h"/"miss-fault.h"/' schedmiss/predicate.c > miss-fault.c
+cc -Wall -Wextra -Werror -Ikernel-evidence miss-fault.c -o miss-fault
+miss_rc=0
+./miss-fault > kernel-evidence/miss-fault.log || miss_rc=$?
+printf '%s\n' "$miss_rc" > kernel-evidence/miss-fault.rc
+test "$miss_rc" -eq 71
 sed '/^#include <linux\//d' schedorigin/schedorigin.h > kernel-evidence/gate-header.h
 sed -n 's/^[[:blank:]]*struct origin_stamp origin = \(.*ORIGIN_DSQ.*\);$/\1/p' \
     linux-lab/kernel/sched/ext.c > kernel-evidence/gate-expression.h
@@ -58,7 +71,7 @@ printf '%s\n' kernel/sched/{Makefile,core.c,ext.c,schedorigin.c,schedorigin.h} |
     cmp - kernel-evidence/changed-files
 git -C linux-lab diff > kernel-evidence/observer.diff
 sha256sum schedorigin/{patch.py,schedorigin.c,schedorigin.h,kernel.sh} \
-    schedroute/gate.c schedlock/patch.py > kernel-evidence/observer-hashes
+    schedroute/gate.c schedlock/patch.py schedmiss/{patch.py,predicate.c} > kernel-evidence/observer-hashes
 make -C linux-lab O="$out" -j"$(nproc)" prepare > kernel-evidence/prepare.log 2>&1 || {
     tail -100 kernel-evidence/prepare.log
     exit 1
