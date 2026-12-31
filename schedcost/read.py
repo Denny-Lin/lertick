@@ -82,7 +82,7 @@ def snapshots(text, hz, tx):
     return out, st0["ctxt"][0], st1["ctxt"][0]
 
 
-def trace_counts(text, phase, tx, outer0, outer1, pg_seconds, window_ns):
+def trace_counts(text, phase, tx, outer0, outer1, pg_seconds, window_ns, extra_events=()):
     if phase == "clean":
         require(not re.search(r"^(?:COUNT(?: |-)|FILTER )", text, re.M),
                 "count in clean window")
@@ -99,15 +99,16 @@ def trace_counts(text, phase, tx, outer0, outer1, pg_seconds, window_ns):
                 "invalid event numbers")
         return (int(cpu), name), tuple(int(v) for v in (count, enabled, running))
 
+    events = (*NAMES, *extra_events)
     counters = keyed(text, "COUNT ", record,
-                     {(cpu, name) for cpu in range(8) for name in NAMES})
+                     {(cpu, name) for cpu in range(8) for name in events})
     wall = int(unique(text, r"^COUNT-WALL (\d+)$"))
     require((pg_seconds - .025) * 1e9 <= wall <= window_ns, "counted-window duration")
     require(all(wall * .98 <= e <= wall and 0 < r <= e and r >= e * .995
                 for _, e, r in counters.values()), "incomplete perf count coverage")
     inner0, inner1 = map(int, unique(text, r"^COUNT-INNER (\d+) (\d+)$"))
     result = {}
-    for name in NAMES:
+    for name in events:
         values = [counters[cpu, name][0] for cpu in range(8)]
         result[name + "_tx"] = sum(values) / tx
         result[name + "_pgmask_tx"] = sum(values[:4]) / tx

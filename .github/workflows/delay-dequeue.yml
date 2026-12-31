@@ -1,0 +1,58 @@
+name: Compare EEVDF delayed-dequeue wake paths
+on:
+  push:
+    branches: ['bench/lertick-delay-dequeue-1231']
+    paths: ['.github/workflows/delay-dequeue.yml', 'delaypg/**', 'half8/pack.sh', 'schedcost/count.c', 'schedcost/read.py']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  paired:
+    strategy:
+      fail-fast: false
+      matrix:
+        replica: [1, 2]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 23
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: kernel-images
+          path: kernel-images
+          run-id: 53019316359
+          github-token: ${{ github.token }}
+      - name: Verify the archived kernel and diagnostic reader
+        run: |
+          set -euo pipefail
+          mkdir result
+          git rev-parse HEAD > result/experiment-sha
+          uname -mr > result/host-kernel
+          grep -m 1 '^model name' /proc/cpuinfo > result/host-model
+          test "$(nproc)" -eq 4
+          printf '%s\n' \
+            '2a9dd1802396f55e3f4f484478e0d2401679c9fa9057b9dc87974a96a2879f46  kernel' \
+            'c5d027a9cbf96b383347e49b39a33029769934e07d4ece785bfa9850b12ff849  config' \
+            'df7c209f41b19201aa43065e57ebe1201d0decb1eeb59996825327938563664c  release' |
+            cmp - kernel-images/SHA256SUMS
+          (cd kernel-images && sha256sum -c SHA256SUMS)
+          grep -Fxq 'CONFIG_KPROBE_EVENTS=y' kernel-images/config
+          grep -Fxq 'CONFIG_HAVE_FUNCTION_ARG_ACCESS_API=y' kernel-images/config
+          sha256sum kernel-images/{kernel,config,release} delaypg/* schedcost/{count.c,read.py} half8/pack.sh > result/sources
+          sudo apt-get -o Acquire::Retries=3 update -qq
+          sudo apt-get install -y --no-install-recommends gcc qemu-system-x86 busybox-static cpio postgresql-18 postgresql-client-18
+          bash -n delaypg/run.sh
+          /usr/bin/busybox sh -n delaypg/init
+          python3 -B delaypg/read.py --selftest
+      - name: Compare the feature in four fresh guests
+        env:
+          REPLICA: ${{ matrix.replica }}
+        run: bash delaypg/run.sh "$REPLICA"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: delayed-dequeue-${{ matrix.replica }}
+          path: result
+          retention-days: 30

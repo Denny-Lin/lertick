@@ -1,0 +1,127 @@
+#!/bin/busybox sh
+export PATH=/bin LC_ALL=C HOME=/root
+/bin/busybox --install -s /bin
+finish() {
+    echo "GUEST-EXIT $1"
+    sleep 1
+    poweroff -f
+}
+trap 'finish $?' EXIT
+set -eu
+set -o pipefail
+mount -t devtmpfs devtmpfs /dev
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t tmpfs tmpfs /run
+mount -t tmpfs tmpfs /tmp
+mkdir -p /dev/shm
+mount -t tmpfs tmpfs /dev/shm
+chmod 1777 /dev/shm /tmp
+mount -t cgroup2 cgroup2 /sys/fs/cgroup
+mount -t tracefs tracefs /sys/kernel/tracing
+mount -t debugfs debugfs /sys/kernel/debug
+ln -s /run /var/run
+ln -s /proc/self/fd /dev/fd
+test "$(cat /sys/devices/system/cpu/online)" = 0-7
+features=/sys/kernel/debug/sched/features
+seqfile=/sys/kernel/sched_ext/enable_seq
+statefile=/sys/kernel/sched_ext/state
+mode=$(tr ' ' '\n' </proc/cmdline | sed -n 's/^delay_lab=//p')
+cat "$features" > /tmp/features-default
+grep -qw DELAY_DEQUEUE /tmp/features-default
+case "$mode" in
+    on) cp /tmp/features-default /tmp/features-target ;;
+    off)
+        sed -E 's/(^| )DELAY_DEQUEUE( |$)/\1NO_DELAY_DEQUEUE\2/' /tmp/features-default > /tmp/features-target
+        printf '%s\n' NO_DELAY_DEQUEUE > "$features" ;;
+    *) exit 2 ;;
+esac
+seq0=$(cat "$seqfile")
+assert_mode() {
+    cmp "$features" /tmp/features-target
+    grep -Fxq disabled "$statefile"
+    test "$(cat "$seqfile")" = "$seq0"
+}
+assert_mode
+test -z "$(cat /sys/fs/cgroup/cgroup.subtree_control)"
+mkdir /sys/fs/cgroup/pg
+echo "DELAY-MODE $mode $(/bin/sched-count --hz) $seq0"
+uname -mr | sed 's/^/KERNEL /'
+sha256sum /bin/sched-count | sed 's/^/COUNTER-BINARY /'
+sed 's/^/FEATURE-DEFAULT /' /tmp/features-default
+sed 's/^/FEATURE-TARGET /' /tmp/features-target
+export PATH=/usr/lib/postgresql/18/bin:/usr/bin:/bin HOME=/tmp/pg USER=lab
+mkdir /tmp/pg
+chown 1000:1000 /tmp/pg
+cd /tmp/pg
+cat > /tmp/enter-pg <<'EOF'
+#!/bin/sh
+set -eu
+printf '%s\n' "$$" > /sys/fs/cgroup/pg/cgroup.procs
+exec taskset 0xf /usr/bin/setpriv --reuid=1000 --regid=1000 --clear-groups "$@"
+EOF
+chmod 755 /tmp/enter-pg
+/tmp/enter-pg initdb --no-sync --no-locale -A trust -D data
+/tmp/enter-pg pg_ctl -D data -l server.log -o '-k /tmp/pg -c listen_addresses= -c jit=off' -w start
+postmaster=$(head -1 data/postmaster.pid)
+grep -E '^Cpus_allowed_list:[[:space:]]+0-3$' /proc/"$postmaster"/status
+grep -x '0::/pg' /proc/"$postmaster"/cgroup | sed 's/^/PG-CGROUP /'
+pg() {
+    /tmp/enter-pg pgbench -h /tmp/pg "$@" postgres
+}
+pg -i -s 10 -q
+pg -n -S -s 10 -c 16 -j 4 -T 4 > prewarm
+readout() {
+    awk -v edge="$1" '/^cpu([0-7])? |^ctxt / {print "STAT", edge, $0}' /proc/stat
+    awk -v edge="$1" '/^(usage|user|system)_usec / {print "CG", edge, $0}' /sys/fs/cgroup/pg/cpu.stat
+}
+for row in 1 2 3; do
+    phase=clean
+    if test "$row" -eq 3; then phase=counted; fi
+    assert_mode
+    pg -n -S -s 10 -c 16 -j 4 -T 2 > warm
+    echo "MEASURE $row $phase $mode"
+    if test "$phase" = counted; then
+        trace=/sys/kernel/tracing
+        spec='p:lertick_delay/fair_enqueue enqueue_task_fair enqueue_flags=$arg3:u32'
+        printf '%s\n' "$spec" >> "$trace/kprobe_events"
+        grep -qE 'field:(u32|unsigned int) enqueue_flags;.*size:4;.*signed:0;' \
+            "$trace/events/lertick_delay/fair_enqueue/format"
+        echo "TRACE-ENTRY $spec"
+    fi
+    set -- /bin/sched-count "$phase" /tmp/enter-pg pgbench -h /tmp/pg \
+        -n -S -s 10 -c 16 -j 4 -T 30 -l --sampling-rate=0.10 --log-prefix="lat-$row" postgres
+    printf 'WORKLOAD'
+    printf ' %s' "$@"
+    printf '\n'
+    begin=$(/bin/sched-count --clock)
+    readout BEFORE
+    "$@" > summary
+    readout AFTER
+    end=$(/bin/sched-count --clock)
+    echo "WINDOW-WALL $begin $end"
+    cat summary
+    grep -q '^number of failed transactions: 0 (' summary
+    if test "$phase" = counted; then
+        awk '$1=="fair_enqueue" {print "TRACE-PROFILE", $2, $3}' "$trace/kprobe_profile"
+        printf '%s\n' '-:lertick_delay/fair_enqueue' >> "$trace/kprobe_events"
+        test ! -e "$trace/events/lertick_delay/fair_enqueue/id"
+    fi
+    awk 'NF >= 6 && $3 ~ /^[0-9]+$/ {print $3; next} {bad=1} END {exit bad+0}' \
+        lat-"$row".* > durations
+    sort -n durations > sorted
+    n=$(wc -l < sorted)
+    awk -v n="$n" 'NR==int((99*n+99)/100) {a=$1}
+        NR==int((999*n+999)/1000) {b=$1}
+        END {if (n!=NR || a<=0 || b<a) exit 1; print "LATENCY", n, a, b}' sorted
+    rm -f lat-"$row".*
+    assert_mode
+    echo "DONE $row $phase $mode $seq0"
+done
+/tmp/enter-pg pg_ctl -D data -m fast -w stop
+assert_mode
+if test "$mode" = off; then
+    printf '%s\n' DELAY_DEQUEUE > "$features"
+fi
+cmp "$features" /tmp/features-default
+echo DELAY-FINISHED

@@ -20,9 +20,12 @@
 static const char *const names[] = {
 	"sched_waking", "sched_wakeup", "sched_wakeup_new", "sched_switch",
 	"sched_migrate_task", "migrate_same_cpu", "migrate_changed_cpu",
+#ifdef DELAY_LAB
+	"fair_enqueue_delayed", "fair_enqueue_wakeup",
+#endif
 };
 enum { EVENTS = sizeof(names) / sizeof(names[0]) };
-enum { MIGRATE = EVENTS - 3, SAME_CPU, CHANGED_CPU };
+enum { MIGRATE = 4, SAME_CPU, CHANGED_CPU, FAIR_DELAYED, FAIR_WAKEUP };
 
 struct reading {
 	uint64_t value;
@@ -33,10 +36,17 @@ struct reading {
 static uint64_t tracepoint_id(const char *name)
 {
 	char path[128];
+	const char *group = "sched";
 	uint64_t id;
 	FILE *file;
 
-	snprintf(path, sizeof(path), "/sys/kernel/tracing/events/sched/%s/id", name);
+#ifdef DELAY_LAB
+	if (!strcmp(name, names[FAIR_DELAYED]) || !strcmp(name, names[FAIR_WAKEUP])) {
+		group = "lertick_delay";
+		name = "fair_enqueue";
+	}
+#endif
+	snprintf(path, sizeof(path), "/sys/kernel/tracing/events/%s/%s/id", group, name);
 	file = fopen(path, "r");
 	if (!file)
 		err(1, "%s", path);
@@ -115,6 +125,7 @@ static void open_counters(int fds[CPUS][EVENTS])
 	for (size_t i = 0; i < EVENTS; i++) {
 		bool split = i == SAME_CPU || i == CHANGED_CPU;
 		char filter[512];
+		const char *filter_text = NULL;
 		struct perf_event_attr attr = {
 			.type = PERF_TYPE_TRACEPOINT,
 			.size = sizeof(attr),
@@ -124,8 +135,16 @@ static void open_counters(int fds[CPUS][EVENTS])
 				       PERF_FORMAT_TOTAL_TIME_RUNNING,
 		};
 
-		if (split)
+		if (split) {
 			migration_filter(filter, sizeof(filter), i == SAME_CPU);
+			filter_text = filter;
+		}
+#ifdef DELAY_LAB
+		if (i == FAIR_DELAYED)
+			filter_text = "enqueue_flags & 32";
+		else if (i == FAIR_WAKEUP)
+			filter_text = "enqueue_flags & 1";
+#endif
 		for (int cpu = 0; cpu < CPUS; cpu++) {
 			int leader = split ? fds[cpu][MIGRATE] : -1;
 			int fd = syscall(SYS_perf_event_open, &attr, -1, cpu, leader,
@@ -133,12 +152,12 @@ static void open_counters(int fds[CPUS][EVENTS])
 
 			if (fd < 0)
 				err(1, "open %s on CPU %d", names[i], cpu);
-			if (split && ioctl(fd, PERF_EVENT_IOC_SET_FILTER, filter))
+			if (filter_text && ioctl(fd, PERF_EVENT_IOC_SET_FILTER, filter_text))
 				err(1, "filter %s on CPU %d", names[i], cpu);
 			fds[cpu][i] = fd;
 		}
-		if (split)
-			printf("FILTER %s %s\n", names[i], filter);
+		if (filter_text)
+			printf("FILTER %s %s\n", names[i], filter_text);
 	}
 }
 
@@ -146,11 +165,15 @@ static void toggle(int fds[CPUS][EVENTS], bool enable)
 {
 	unsigned long action = enable ? PERF_EVENT_IOC_ENABLE : PERF_EVENT_IOC_DISABLE;
 
-	for (int cpu = 0; cpu < CPUS; cpu++)
-		for (size_t i = 0; i <= MIGRATE; i++)
+	for (int cpu = 0; cpu < CPUS; cpu++) {
+		for (size_t i = 0; i < EVENTS; i++) {
+			if (i == SAME_CPU || i == CHANGED_CPU)
+				continue;
 			if (ioctl(fds[cpu][i], action, i == MIGRATE ? PERF_IOC_FLAG_GROUP : 0))
 				err(1, "%s %s on CPU %d", enable ? "enable" : "disable",
 				    names[i], cpu);
+		}
+	}
 }
 
 static void report(int fds[CPUS][EVENTS])
