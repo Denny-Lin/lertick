@@ -4,6 +4,7 @@ test -c /dev/kvm
 seconds=${PIN8_SECONDS:-6}
 select_compare=${PIN8_SELECT_COMPARISON:-0}
 offered=${PIN8_SELECT_OFFERED:-0}
+common_tps=${PIN8_COMMON_TPS:-0}
 guest_cpus=${PIN8_GUEST_CPUS:-8}
 case "$select_compare" in
     0) ;;
@@ -15,6 +16,11 @@ case "$offered" in
     1)
         test "$select_compare" = 1
         test "$seconds" = 30 ;;
+    *) exit 2 ;;
+esac
+case "$common_tps" in
+    0) ;;
+    12000) test "$offered" = 1 ;;
     *) exit 2 ;;
 esac
 case "$guest_cpus" in
@@ -36,6 +42,7 @@ cc -static -O2 -Wall -Wextra -pthread guest/share.c -o rootfs/bin/share
 echo "$*" > rootfs/cases
 printf '%s\n' "$seconds" > rootfs/pg-seconds
 printf '%s\n' "$offered" > rootfs/select-offered
+printf '%s\n' "$common_tps" > rootfs/common-tps
 printf '%s\n' "$guest_cpus" > rootfs/guest-cpus
 if test "$select_compare" -eq 1; then
     touch rootfs/select-comparison

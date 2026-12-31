@@ -47,7 +47,7 @@ def events(block):
     return ",".join(f"{k}={v}" for k, v in sorted(delta.items()) if v) or "-"
 
 
-def offered_rate(boot):
+def offered_rate(boot, common_tps=0):
     unique(boot, r"^(PG-VERSION pgbench \(PostgreSQL\) 18\.[^\n]+)$")
     before, after = map(int, unique(boot, r"^RATE-CAL-SEQ (\d+) (\d+)$"))
     require(before == after, "scheduler changed during calibration")
@@ -66,7 +66,14 @@ def offered_rate(boot):
     tps = Decimal(unique(raw, r"^tps = (\d+\.\d+) "))
     require(tx > 0 and tps > 0 and abs(tx / tps - 12) < 1, "calibration TPS")
     target = int(unique(boot, r"^PG-OFFERED (\d+)$"))
-    require(target >= 1000 and target == int(tps * 35 // 100000) * 1000, "offered rate")
+    limit = int(tps * 35 // 100000) * 1000
+    if common_tps:
+        require(common_tps == 12000 and target == common_tps and
+                unique(boot, r"^PG-COMMON-TPS (\d+)$") == str(common_tps), "common offered rate")
+        require(target <= limit, "common offered rate exceeds calibration headroom")
+    else:
+        require(not re.search(r"^PG-COMMON-TPS", boot, re.M), "unexpected common offered rate")
+        require(target >= 1000 and target == limit, "offered rate")
     return target, after
 
 
@@ -88,9 +95,10 @@ def rate_values(block, row, target, tps, tx, p99, p999, sample):
                 mean_lag_ms=avg, max_lag_ms=max_ms)
 
 
-def measurements(text, digest, seconds, offered=False, cpus=8):
+def measurements(text, digest, seconds, offered=False, cpus=8, common_tps=0):
     require(re.fullmatch("[0-9a-f]{64}", digest) and seconds in (6, 30), "build or duration")
     require(cpus == 8 or cpus == 4 and offered, "guest CPU count")
+    require(not common_tps or offered, "common offered rate requires offered mode")
     cpu_range = f"0-{cpus - 1}"
     boot, *blocks = re.split(r"^MEASURE ", text, flags=re.M)
     for marker, expected in (
@@ -109,9 +117,9 @@ def measurements(text, digest, seconds, offered=False, cpus=8):
     target = None
     if offered:
         require(seconds == 30, "offered duration")
-        target, seq = offered_rate(boot)
+        target, seq = offered_rate(boot, common_tps)
     else:
-        require(not re.search(r"^(PG-OFFERED|PG-WORKLOAD|RATE-LAG) ", text, re.M),
+        require(not re.search(r"^(PG-COMMON-TPS|PG-OFFERED|PG-WORKLOAD|RATE-LAG) ", text, re.M),
                 "unexpected offered data")
     learned_attempts = 0
     for i, (tag, block) in enumerate(zip(ORDER, blocks, strict=True), 1):
@@ -181,8 +189,8 @@ def measurements(text, digest, seconds, offered=False, cpus=8):
     require(learned_attempts > 0, "no learned idle attempts")
 
 
-def fixture(digest, learn_attempt=1, offered=False, cpus=8, learn_found=0):
-    seconds, tps = (30, 14000) if offered else (6, 4000)
+def fixture(digest, learn_attempt=1, offered=False, cpus=8, learn_found=0, common=False):
+    seconds, tps = (30, 12000 if common else 14000) if offered else (6, 4000)
     tx = seconds * tps
     rows = ["7.0.0-schedorigin x86_64", f"PG-SECONDS {seconds}", "SELECT-COMPARISON 1",
             f"POSSIBLE-CPUS 0-{cpus - 1}", f"Cpus_allowed_list:\t0-{cpus - 1}",
@@ -195,7 +203,9 @@ def fixture(digest, learn_attempt=1, offered=False, cpus=8, learn_found=0):
                  "RATE-CAL number of threads: 4",
                  "RATE-CAL number of failed transactions: 0 (0.000%)",
                  "RATE-CAL number of transactions actually processed: 480000",
-                 "RATE-CAL tps = 40000.000 (test)", "PG-OFFERED 14000"]
+                 "RATE-CAL tps = 40000.000 (test)", f"PG-OFFERED {tps}"]
+        if common:
+            rows.append("PG-COMMON-TPS 12000")
     seq = 0
     for i, tag in enumerate(ORDER, 1):
         rows += [f"MEASURE {i} {tag}", f"LOAD-SEQ {seq} {seq + (tag != 'E')}"]
@@ -316,6 +326,28 @@ def selftest():
             raise ValueError(f"missed four-CPU control: {why}")
     print("four-CPU offered selection reader controls passed")
 
+    for cpus in (4, 8):
+        shared = fixture(digest, offered=True, cpus=cpus, common=True)
+        rows = list(measurements(shared, digest, 30, True, cpus, 12000))
+        require(len(rows) == 32 and all(r["offered_tps"] == 12000 for r in rows),
+                "common rate fixture")
+    for bad, wanted, why in (
+            (shared, 0, "unexpected common offered rate"),
+            (shared.replace("PG-COMMON-TPS 12000", "PG-COMMON-TPS 13000", 1),
+             12000, "common offered rate"),
+            (shared.replace("RATE-CAL tps = 40000.000", "RATE-CAL tps = 33000.000", 1)
+             .replace("actually processed: 480000", "actually processed: 396000", 1),
+             12000, "exceeds calibration headroom"),
+            (shared.replace("-R 12000 --exit-on-abort", "-R 14000 --exit-on-abort", 1),
+             12000, "offered argv")):
+        try:
+            list(measurements(bad, digest, 30, True, 8, wanted))
+        except ValueError as error:
+            require(why in str(error), str(error))
+        else:
+            raise ValueError(f"missed common-rate control: {why}")
+    print("common offered rate controls passed")
+
 
 if __name__ == "__main__":
     if sys.argv[1:] == ["--selftest"]:
@@ -327,9 +359,10 @@ if __name__ == "__main__":
         parser.add_argument("seconds", type=int)
         parser.add_argument("--offered", action="store_true")
         parser.add_argument("--cpus", type=int, choices=(4, 8), default=8)
+        parser.add_argument("--common-tps", type=int, choices=(12000,), default=0)
         opts = parser.parse_args()
         rows = list(measurements(opts.serial.read_text(), opts.digest, opts.seconds,
-                                 opts.offered, opts.cpus))
+                                 opts.offered, opts.cpus, opts.common_tps))
         writer = csv.DictWriter(sys.stdout, rows[0].keys(), delimiter="\t", lineterminator="\n")
         writer.writeheader()
         writer.writerows(rows)

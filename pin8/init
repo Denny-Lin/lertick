@@ -73,8 +73,15 @@ pg -i -s 10 -q
 pg -S -s 10 -c 16 -j 4 -T 4
 target=0
 offered=0
+common_tps=0
 if test -r /select-offered; then offered=$(cat /select-offered); fi
+if test -r /common-tps; then common_tps=$(cat /common-tps); fi
 case "$offered" in 0|1) ;; *) exit 2 ;; esac
+case "$common_tps" in
+    0) ;;
+    12000) test "$offered" = 1 ;;
+    *) exit 2 ;;
+esac
 if test "$guest_cpus" -eq 4; then test "$offered" = 1; fi
 if test "$offered" = 1; then
     test "$select_compare" = 1
@@ -92,6 +99,14 @@ if test "$offered" = 1; then
     sed 's/^/RATE-CAL /' capacity
     target=$(awk '/^tps = [0-9]+\.[0-9]+ / {count++; tps=$3}
         END {if (count!=1 || tps<=0) exit 1; printf "%d\n", int(tps*35/100000)*1000}' capacity)
+    if test "$common_tps" -gt 0; then
+        echo "PG-COMMON-TPS $common_tps"
+        if test "$common_tps" -gt "$target"; then
+            echo "offered-rate capacity check failed: $target < $common_tps" >&2
+            exit 2
+        fi
+        target=$common_tps
+    fi
     test "$target" -ge 1000
     echo "PG-OFFERED $target"
 fi
@@ -132,12 +147,18 @@ for tag in $order; do
         "$@" >loader 2>&1 &
         pid=$!
         for try in $(seq 1 100); do
-            if grep -qx enabled "$s/state"; then break; fi
+            if grep -qx enabled "$s/state" &&
+               test "$(cat "$s/enable_seq")" -eq $((seq0+1)); then break; fi
             kill -0 "$pid" || { tail -70 loader; exit 1; }
             sleep 0.1
         done
-        grep -qx enabled "$s/state" || { tail -70 loader; exit 1; }
-        test "$(cat "$s/enable_seq")" -eq $((seq0+1))
+        if ! grep -qx enabled "$s/state" ||
+           ! test "$(cat "$s/enable_seq")" -eq $((seq0+1)); then
+            printf 'LOAD-UNREADY state=%s seq=%s expected=%s\n' \
+                "$(cat "$s/state")" "$(cat "$s/enable_seq")" "$((seq0+1))" >&2
+            tail -70 loader
+            exit 1
+        fi
     fi
     i=$((i+1))
     echo "MEASURE $i $tag"

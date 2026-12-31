@@ -6,6 +6,10 @@ case "${1:?replica}" in
     *) exit 2 ;;
 esac
 digest=$(sha256sum bin/base/scx_lertick | cut -d' ' -f1)
+reader_common=()
+if test "${PIN8_COMMON_TPS:-0}" -ne 0; then
+    reader_common=(--common-tps "$PIN8_COMMON_TPS")
+fi
 printf '%s\n' "${widths[@]}" > result/width-order
 for cpus in "${widths[@]}"; do
     dir="cpus-$cpus"
@@ -17,6 +21,7 @@ for cpus in "${widths[@]}"; do
         cd "$dir"
         PIN8_GUEST_CPUS="$cpus" bash pin8/kvm.sh base current E
         python3 schedselect/read.py result/serial.log "$digest" 30 --offered --cpus "$cpus" \
+            "${reader_common[@]}" \
             > result/windows.tsv
         test "$(wc -l < result/windows.tsv)" -eq 33
     )
