@@ -455,6 +455,27 @@ out:
 	return moved;
 }''')
 
+def peekcount(src):
+    decl = "__noinline u64 earliest_allowed(u64 dsq, s32 cpu, u64 *at)"
+    src = replace(src, decl,
+                  "extern struct task_struct *scx_bpf_lab_peek_count(u64 dsq_id, s32 *count) __ksym;\n\n"
+                  + decl)
+    return replace(src, """	s32 n;
+
+	if (bpf_ksym_exists(scx_bpf_dsq_peek) &&
+	    LINUX_KERNEL_VERSION >= KERNEL_VERSION(7, 0, 0) &&
+	    LINUX_KERNEL_VERSION < KERNEL_VERSION(7, 1, 0)) {
+		p = scx_bpf_dsq_peek(dsq);
+		if (!p) {
+			n = scx_bpf_dsq_nr_queued(dsq);""", """	s32 n = 0;
+
+	if (bpf_ksym_exists(scx_bpf_dsq_peek) &&
+	    LINUX_KERNEL_VERSION >= KERNEL_VERSION(7, 0, 0) &&
+	    LINUX_KERNEL_VERSION < KERNEL_VERSION(7, 1, 0)) {
+		p = scx_bpf_lab_peek_count(dsq, &n);
+		if (!p) {""")
+
+
 def maskedsync(src):
     marker = '/*\n * Selection picks the wakeup CPU.'
     rule = Path("maskedsync/selector.bpf.inc").read_text()
@@ -489,6 +510,7 @@ variants = {
     'snapshot': snapshot, 'prefwalk': prefwalk, 'wordloop': wordloop,
     'splitwalk': splitwalk, 'departed': departed, 'move': local_move, 'scan': scan,
     'progress': progress, 'owner': owner, 'priorcpu': priorcpu, 'maskedsync': maskedsync,
+    'peekcount': peekcount,
 }
 base = Path('base.c').read_bytes()
 if hashlib.sha256(base).hexdigest() != 'de552c3acc8bf143c64eebe98b71598ea794560786c3b19c4d5178fdd299f890':

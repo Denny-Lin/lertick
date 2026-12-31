@@ -4,21 +4,31 @@
 #include "cw-check.c"
 #undef main
 
-static int counts, peeks, slow, count;
+#ifndef PEEKCOUNT
+#define PEEKCOUNT 0
+#endif
+static int counts, peeks, slow, count, fused, test_case;
 static struct task_struct *direct, *fallback;
 #define scx_bpf_dsq_nr_queued(d) (++counts, count)
 #define scx_bpf_dsq_peek(d) (++peeks, direct)
+#define scx_bpf_lab_peek_count(d, n) (++fused, direct ? direct : (*(n) = count, direct))
 #define __COMPAT_scx_bpf_dsq_peek(d) (++slow, fallback)
 #define earliest_allowed real_earliest_allowed
 #include "head.h"
 
 static void verify(u64 dsq, u64 expected, int nr, int fast, int compat)
 {
-	counts = peeks = slow = 0;
+	counts = peeks = slow = fused = 0;
 	u64 at = 0;
 	u64 k = real_earliest_allowed(dsq, 0, &at);
-	CHECK(k == expected && counts == nr && peeks == fast && slow == compat);
-	CHECK(at == (expected == 42 ? 37 : 0));
+
+	test_case++;
+	if (k != expected || counts != (PEEKCOUNT ? 0 : nr) ||
+	    peeks != (PEEKCOUNT ? 0 : fast) || fused != (PEEKCOUNT ? fast : 0) ||
+	    slow != compat || at != (expected == 42 ? 37 : 0)) {
+		fprintf(stderr, "head check case %d\n", test_case);
+		exit(50 + test_case);
+	}
 }
 int main(void)
 {

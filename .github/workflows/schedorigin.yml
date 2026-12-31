@@ -1,8 +1,8 @@
-name: Measure wake selection and dispatch moves separately
+name: Compare one lookup for a DSQ peek and its miss count
 on:
   push:
-    branches: ['bench/lertick-origin-cost-1231']
-    paths: ['.github/workflows/schedorigin.yml', 'schedorigin/*.sh', 'schedorigin/*.c', 'schedorigin/*.h', 'schedorigin/*.py', 'schedcost/init', 'schedcost/count.c']
+    branches: ['bench/lertick-combined-peek-1231']
+    paths: ['.github/workflows/schedorigin.yml', 'schedorigin/kernel.sh', 'peekcount/*.py', 'peekcount/*.sh', 'peekcount/*.c', 'bench/candidate.py', 'repeat/build.sh', 'replay/heads.c', 'pin8/kvm.sh', 'pin8/init', 'guest/kvm.sh', 'guest/init', 'guest/report.py']
 permissions:
   contents: read
 jobs:
@@ -19,7 +19,7 @@ jobs:
           ref: 028ef9c96e96197026887c0f092424679298aae8
           path: linux-lab
           persist-credentials: false
-      - name: Build the disposable observer kernel
+      - name: Build the disposable kernel with the combined queue helper
         run: |
           set -euo pipefail
           sudo apt-get -o Acquire::Retries=3 update -qq
@@ -62,7 +62,7 @@ jobs:
         with:
           name: kernel-images
           path: kernel-images
-      - name: Verify and build F and the readers
+      - name: Verify and build F and the isolated change
         run: |
           set -euo pipefail
           test "$(git -C scx rev-parse HEAD)" = 0bf0da8aae16474053fe8e782303be1a683be26a
@@ -77,22 +77,30 @@ jobs:
           sudo apt-get -o Acquire::Retries=3 update -qq
           sudo apt-get install -y --no-install-recommends clang-20 llvm-20 libclang-20-dev libelf-dev libbpf-dev libzstd-dev libcap-ng-dev pkg-config protobuf-compiler postgresql-18 postgresql-client-18 qemu-system-x86 busybox-static cpio
           printf '%s\n' 'de552c3acc8bf143c64eebe98b71598ea794560786c3b19c4d5178fdd299f890  src/bpf/main.bpf.c' | sha256sum -c -
-          (cd scx && cargo build --release --locked -p scx_lertick)
-          mkdir -p bin/base
-          cp scx/target/release/scx_lertick bin/base/
-          sha256sum src/bpf/main.bpf.c bin/base/scx_lertick schedcost/{init,count.c,read.py} schedorigin/{kvm.sh,audit.py} > result/hashes
           cc -Wall -Wextra -Werror -O2 bench/snap.c -lbpf -o snap
-          python3 schedcost/read.py --selftest
-          python3 schedorigin/audit.py --selftest
-          bash -n schedorigin/kvm.sh
-          /usr/bin/busybox sh -n schedcost/init
-      - name: Repeat clean and observed PostgreSQL windows
-        env:
-          REPLICA: ${{ matrix.replica }}
-        run: bash schedorigin/kvm.sh "$REPLICA"
+          bash repeat/build.sh peekcount
+      - name: Compare untraced PostgreSQL on CPUs 0–3 of eight
+        run: |
+          set -euo pipefail
+          bash pin8/kvm.sh base peekcount E
+          grep -Fxq '7.0.0-peekcount x86_64' result/serial.log
+          python3 peekcount/check-load.py pg result/serial.log result/hashes
+      - name: Check 1–8 allowed CPUs on the same guest kernel
+        run: |
+          set -euo pipefail
+          mkdir share-check
+          ln -s ../guest ../bin ../kernel-images ../peekcount share-check/
+          cd share-check
+          bash guest/kvm.sh base peekcount E
+          grep -Fxq '7.0.0-peekcount x86_64' result/serial.log
+          python3 peekcount/check-load.py service result/serial.log ../result/hashes
+          python3 guest/report.py result/serial.log --trial peekcount > result/shares.tsv
+          test "$(wc -l < result/shares.tsv)" -eq 49
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: schedorigin-${{ matrix.replica }}
-          path: result
+          name: peekcount-${{ matrix.replica }}
+          path: |
+            result
+            share-check/result
           retention-days: 30

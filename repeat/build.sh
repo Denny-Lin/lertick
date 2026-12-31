@@ -21,8 +21,13 @@ for tag in base "$arm"; do
   cc -std=gnu11 -O2 -I"replay-$tag/clean" replay/members.c -o members
   ./members
   sed -n '/^static __always_inline bool head_key(/,/^}/p; /^__noinline u64 earliest_allowed(/,/^}/p' "$src" > head.h
-  cc -std=gnu11 -O2 -DOWNER=0 -I. -I"replay-$tag/clean" replay/heads.c -o heads
+  combined=0
+  if [ "$tag" = peekcount ]; then combined=1; fi
+  cc -std=gnu11 -O2 -DOWNER=0 -DPEEKCOUNT="$combined" -I. -I"replay-$tag/clean" replay/heads.c -o heads
   ./heads
+  if [ "$combined" -eq 1 ]; then
+    bash peekcount/check.sh "replay-$tag/clean"
+  fi
   if [ "$arm" = foundarg ] || [ "$arm" = stackkey ] || [ "$arm" = mapreuse ]; then
     expected=2
     case "$tag" in foundarg) expected=1 ;; stackkey|mapreuse) expected=0 ;; esac

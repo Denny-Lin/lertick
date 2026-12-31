@@ -5,7 +5,7 @@ test "$(git -C linux-lab rev-parse HEAD)" = 028ef9c96e96197026887c0f092424679298
 test -z "$(git -C linux-lab status --porcelain)"
 mkdir kernel-evidence kernel-images
 out="$PWD/linux-build"
-export ARCH=x86_64 LOCALVERSION=-schedorigin
+export ARCH=x86_64 LOCALVERSION=-peekcount
 export KBUILD_BUILD_USER=lab KBUILD_BUILD_HOST=runner KBUILD_BUILD_VERSION=1
 export KBUILD_BUILD_TIMESTAMP='2026-12-31T00:00:00Z'
 make -C linux-lab O="$out" x86_64_defconfig
@@ -34,25 +34,30 @@ done
     gcc --version
     pahole --version
 } > kernel-evidence/toolchain
-python3 schedorigin/patch.py
-git -C linux-lab add -N kernel/sched/{schedorigin.c,schedorigin.h}
+python3 peekcount/patch.py
+sed -n '/^__bpf_kfunc struct task_struct \*scx_bpf_lab_peek_count(/,/^}/p' \
+    linux-lab/kernel/sched/ext.c > kernel-evidence/peekcount-helper.h
+cc -std=gnu11 -O2 -Wall -Wextra -Werror -Ikernel-evidence peekcount/helper-check.c -o helper-check
+./helper-check | tee kernel-evidence/helper-check.log
 git -C linux-lab diff --check
 git -C linux-lab diff --name-only > kernel-evidence/changed-files
-printf '%s\n' kernel/sched/{Makefile,core.c,ext.c,schedorigin.c,schedorigin.h} |
-    cmp - kernel-evidence/changed-files
-git -C linux-lab diff > kernel-evidence/observer.diff
-sha256sum schedorigin/{patch.py,schedorigin.c,schedorigin.h,kernel.sh} > kernel-evidence/observer-hashes
+grep -Fxq kernel/sched/ext.c kernel-evidence/changed-files
+test "$(wc -l < kernel-evidence/changed-files)" -eq 1
+git -C linux-lab diff > kernel-evidence/helper.diff
+sha256sum schedorigin/kernel.sh peekcount/{patch.py,helper-check.c} > kernel-evidence/helper-hashes
 make -C linux-lab O="$out" -j"$(nproc)" prepare > kernel-evidence/prepare.log 2>&1 || {
     tail -100 kernel-evidence/prepare.log
     exit 1
 }
 make -s -C linux-lab O="$out" kernelrelease > kernel-images/release
-grep -Fx '7.0.0-schedorigin' kernel-images/release
+grep -Fx '7.0.0-peekcount' kernel-images/release
 make -C linux-lab O="$out" -j"$(nproc)" bzImage > kernel-evidence/build.log 2>&1 || {
     tail -100 kernel-evidence/build.log
     exit 1
 }
 cmp "$out/include/config/kernel.release" kernel-images/release
 cmp "$cfg" kernel-images/config
+nm "$out/vmlinux" | awk '$3 == "scx_bpf_lab_peek_count" {print}' > kernel-evidence/helper-symbol
+test "$(wc -l < kernel-evidence/helper-symbol)" -eq 1
 cp "$out/arch/x86/boot/bzImage" kernel-images/kernel
 (cd kernel-images && sha256sum kernel config release > SHA256SUMS)

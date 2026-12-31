@@ -28,7 +28,9 @@ test -r /sys/kernel/btf/vmlinux
 grep '^flags' /proc/cpuinfo | head -1 | grep -q 'hypervisor'
 set +x
 check_affine=0
+check_peekcount=0
 case "$(cat /cases)" in
+    'base peekcount E') check_peekcount=1; check_affine=1 ;;
     'base priorcpu E'|'base maskedsync E') check_affine=1 ;;
 esac
 for tag in $(cat /cases); do
@@ -50,6 +52,7 @@ for tag in $(cat /cases); do
             test "${live%% *}" = "${packaged%% *}"
             printf 'SERVICE-BINARY %s %s\n' "$tag" "${live%% *}"
         fi
+        if test "$check_peekcount" -eq 1; then sh /bin/verify-peekcount "$tag" loader; fi
     fi
     for width in 1 2 3 4 5 6 7 8; do
         for mode in equal mixed; do
