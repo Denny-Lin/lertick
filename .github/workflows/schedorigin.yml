@@ -1,8 +1,8 @@
-name: Locate DSQ move validation races around the source lock
+name: Split wake and dispatch movement during hackbench
 on:
   push:
-    branches: ['bench/lertick-move-race-1231']
-    paths: ['.github/workflows/schedorigin.yml', 'schedorigin/*.sh', 'schedorigin/*.c', 'schedorigin/*.h', 'schedorigin/*.py', 'schedroute/*.py', 'schedroute/*.c', 'schedlock/*.py', 'schedmiss/*.py', 'schedmiss/*.c', 'schedcost/init', 'schedcost/count.c']
+    branches: ['bench/lertick-hackbench-route-1231']
+    paths: ['.github/workflows/schedorigin.yml', 'schedorigin/*.sh', 'schedorigin/*.py', 'schedroute/*.py', 'schedlock/*.py', 'schedmiss/*.py', 'schedhb/*.py', 'schedcost/init', 'schedcost/count.c']
 permissions:
   contents: read
   actions: read
@@ -59,27 +59,29 @@ jobs:
           grep -x disabled /sys/kernel/sched_ext/state
           test "$(nproc)" = 4
           sudo apt-get -o Acquire::Retries=3 update -qq
-          sudo apt-get install -y --no-install-recommends clang-20 llvm-20 libclang-20-dev libelf-dev libbpf-dev libzstd-dev libcap-ng-dev pkg-config protobuf-compiler postgresql-18 postgresql-client-18 qemu-system-x86 busybox-static cpio
+          sudo apt-get install -y --no-install-recommends clang-20 llvm-20 libclang-20-dev libelf-dev libbpf-dev libzstd-dev libcap-ng-dev pkg-config protobuf-compiler rt-tests qemu-system-x86 busybox-static cpio
+          dpkg-query -W rt-tests > result/hackbench-package
           printf '%s\n' 'de552c3acc8bf143c64eebe98b71598ea794560786c3b19c4d5178fdd299f890  src/bpf/main.bpf.c' | sha256sum -c -
           (cd scx && cargo build --release --locked -p scx_lertick)
           mkdir -p bin/base
           cp scx/target/release/scx_lertick bin/base/
-          sha256sum src/bpf/main.bpf.c bin/base/scx_lertick schedcost/{init,count.c,read.py} schedorigin/{kvm.sh,audit.py} schedroute/read.py schedlock/read.py schedmiss/read.py > result/hashes
+          sha256sum src/bpf/main.bpf.c bin/base/scx_lertick schedcost/{init,count.c,read.py} schedorigin/{kvm.sh,audit.py} schedroute/read.py schedlock/read.py schedmiss/read.py schedhb/read.py > result/hashes
           cc -Wall -Wextra -Werror -O2 bench/snap.c -lbpf -o snap
           python3 schedcost/read.py --selftest
           python3 schedorigin/audit.py --selftest
           python3 schedroute/read.py --selftest
           python3 schedlock/read.py --selftest
           python3 schedmiss/read.py --selftest
+          python3 schedhb/read.py --selftest
           bash -n schedorigin/kvm.sh
           /usr/bin/busybox sh -n schedcost/init
-      - name: Repeat clean and observed PostgreSQL windows
+      - name: Repeat clean and observed hackbench windows
         env:
           REPLICA: ${{ matrix.replica }}
-        run: bash schedorigin/kvm.sh "$REPLICA"
+        run: bash schedorigin/kvm.sh "$REPLICA" hackbench
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: schedorigin-${{ matrix.replica }}
+          name: schedhb-${{ matrix.replica }}
           path: result
           retention-days: 30

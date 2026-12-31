@@ -6,6 +6,8 @@ case "${1:?replica}" in
     2) replica=2; period=131 ;;
     *) exit 2 ;;
 esac
+workload=${2:-pg}
+case "$workload" in pg|hackbench) ;; *) exit 2 ;; esac
 test -c /dev/kvm
 test ! -e rootfs
 (cd kernel-images && sha256sum -c SHA256SUMS)
@@ -23,7 +25,20 @@ if grep -q 'not found' result/ldd-F; then
 fi
 awk '{for (i=1;i<=NF;i++) if ($i ~ /^\//) print $i}' result/ldd-F |
     sort -u | while read -r lib; do cp -L --parents "$lib" rootfs/; done
-bash half8/pack.sh
+if test "$workload" = pg; then
+    bash half8/pack.sh
+else
+    cp --parents -L /usr/bin/{hackbench,setpriv} rootfs/
+    cp snap rootfs/bin/
+    for exe in /usr/bin/{hackbench,setpriv} ./snap; do
+        ldd "$exe"
+    done | tee result/ldd-hackbench |
+        awk '{for (i=1;i<=NF;i++) if ($i ~ /^\//) print $i}' | sort -u |
+        while read -r lib; do cp --parents -L "$lib" rootfs/; done
+    if grep -q 'not found' result/ldd-hackbench; then exit 2; fi
+    sha256sum /usr/bin/hackbench > result/hackbench-binary
+    printf '%s\n' "$workload" > rootfs/workload
+fi
 cp schedcost/init rootfs/init
 chmod 755 rootfs/init
 cp kernel-images/config rootfs/boot/config-7.0.0-schedorigin
@@ -36,10 +51,15 @@ sudo -n timeout --kill-after=10s 1000s qemu-system-x86_64 -nodefaults -no-reboot
     -kernel kernel-images/kernel -initrd boot.cpio.gz \
     -append 'console=ttyS0,115200 quiet panic=1' 2>&1 |
     tr -d '\r' | tee result/serial.log |
-    awk '/^PROFILE |^ORIGIN-PERIOD |^KERNEL |^MEASURE |^tps = |^DONE |^COST-FINISHED|^GUEST-EXIT|error|Error|ERROR|panic|failed|denied/ {print;fflush()}'
+    awk '/^PROFILE |^ORIGIN-PERIOD |^KERNEL |^MEASURE |^tps = |^Time: |^DONE |^COST-FINISHED|^GUEST-EXIT|error|Error|ERROR|panic|failed|denied/ {print;fflush()}'
 grep -Fxq "COUNTER-BINARY $counter_digest  /bin/sched-count" result/serial.log
 grep -Fxq 'KERNEL 7.0.0-schedorigin x86_64' result/serial.log
 digest=$(sha256sum bin/base/scx_lertick | cut -d' ' -f1)
+if test "$workload" = hackbench; then
+    hb_digest=$(cut -d' ' -f1 result/hackbench-binary)
+    python3 schedhb/read.py result/serial.log "$replica" "$digest" "$hb_digest" result
+    exit 0
+fi
 python3 schedcost/read.py result/serial.log "$replica" "$digest" > result/windows.tsv
 python3 schedorigin/audit.py result/serial.log "$replica" "$digest" > result/origin.tsv
 python3 schedroute/read.py result/serial.log "$replica" "$digest" > result/routes.tsv

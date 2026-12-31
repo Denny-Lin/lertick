@@ -37,6 +37,9 @@ mkdir /sys/fs/cgroup/pg
 test -r /sys/fs/cgroup/pg/cpu.stat
 test -z "$(cat /sys/fs/cgroup/cgroup.subtree_control)"
 echo "CPU-CONTROLLERS none"
+workload=pg
+if test -r /workload; then workload=$(cat /workload); fi
+case "$workload" in pg|hackbench) ;; *) exit 2 ;; esac
 export PATH=/usr/lib/postgresql/18/bin:/usr/bin:/bin LC_ALL=C HOME=/tmp/pg USER=lab
 mkdir /tmp/pg
 chown 1000:1000 /tmp/pg
@@ -57,22 +60,37 @@ case "$replica" in
     2) phases="counted clean"; first="F E E F F E E F"; second="E F F E E F F E" ;;
     *) exit 2 ;;
 esac
-echo "PROFILE $replica 30 $(/bin/sched-count --hz)"
+profile=30
+if test "$workload" = hackbench; then profile=hackbench; fi
+echo "PROFILE $replica $profile $(/bin/sched-count --hz)"
 uname -mr | sed 's/^/KERNEL /'
 sha256sum "$base" | sed 's/^/F-BINARY /'
 sha256sum /bin/sched-count | sed 's/^/COUNTER-BINARY /'
 grep -qx disabled "$s/state"
-/tmp/enter-pg initdb --no-sync --no-locale -A trust -D data
-/tmp/enter-pg pg_ctl -D data -l server.log -o '-k /tmp/pg -c listen_addresses= -c jit=off' -w start ||
-    { cat server.log; exit 2; }
-postmaster=$(head -1 data/postmaster.pid)
-grep -E '^Cpus_allowed_list:[[:space:]]+0-3$' /proc/"$postmaster"/status
-grep -x '0::/pg' /proc/"$postmaster"/cgroup | sed 's/^/PG-CGROUP /'
 pg() {
     /tmp/enter-pg pgbench -h /tmp/pg "$@" postgres
 }
-pg -i -s 10 -q
-pg -n -S -s 10 -c 16 -j 4 -T 4 > prewarm
+if test "$workload" = pg; then
+    /tmp/enter-pg initdb --no-sync --no-locale -A trust -D data
+    /tmp/enter-pg pg_ctl -D data -l server.log -o '-k /tmp/pg -c listen_addresses= -c jit=off' -w start ||
+        { cat server.log; exit 2; }
+    postmaster=$(head -1 data/postmaster.pid)
+    grep -E '^Cpus_allowed_list:[[:space:]]+0-3$' /proc/"$postmaster"/status
+    grep -x '0::/pg' /proc/"$postmaster"/cgroup | sed 's/^/PG-CGROUP /'
+    pg -i -s 10 -q
+    pg -n -S -s 10 -c 16 -j 4 -T 4 > prewarm
+else
+    sha256sum /usr/bin/hackbench | sed 's/^/HB-BINARY /'
+    cat > /tmp/hb-run <<'EOF'
+#!/bin/sh
+set -eu
+grep -E '^Cpus_allowed_list:[[:space:]]+0-3$' /proc/$$/status
+group=$(grep -x '0::/pg' /proc/$$/cgroup)
+printf 'HB-CGROUP %s\n' "$group"
+exec /usr/bin/hackbench "$@"
+EOF
+    chmod 755 /tmp/hb-run
+fi
 
 readout() {
     awk -v edge="$1" '/^cpu([0-7])? |^ctxt / {print "STAT", edge, $0}' /proc/stat
@@ -125,7 +143,15 @@ for phase in $phases; do
             sha256sum /proc/"$pid"/exe | sed 's/^/LIVE-BINARY /'
         fi
         echo "LOAD-SEQ $seq $(cat "$s/enable_seq")"
-        pg -n -S -s 10 -c 16 -j 4 -T 2 > warm
+        if test "$workload" = pg; then
+            pg -n -S -s 10 -c 16 -j 4 -T 2 > warm
+        else
+            /tmp/enter-pg /tmp/hb-run -g 8 -l 160 > warm
+            sed 's/^/HB-WARM /' warm
+            grep -qx 'populated 0' /sys/fs/cgroup/pg/cgroup.events
+            echo 'HB-WARM-CGROUP-POPULATED 0'
+            echo 'HB-WARM-EXIT 0'
+        fi
         check_load
         if test "$tag" = F; then
             snap > map-before
@@ -141,9 +167,13 @@ for phase in $phases; do
             sed 's/^/ORIGIN BEFORE /' "$observer/stats"
             export SCHED_ORIGIN_PERIOD="$observer_period"
         fi
-        set -- /bin/sched-count "$phase" /tmp/enter-pg pgbench -h /tmp/pg \
-            -n -S -s 10 -c 16 -j 4 -T 30 \
-            -l --sampling-rate=0.10 --log-prefix="lat-$row" postgres
+        if test "$workload" = pg; then
+            set -- /bin/sched-count "$phase" /tmp/enter-pg pgbench -h /tmp/pg \
+                -n -S -s 10 -c 16 -j 4 -T 30 \
+                -l --sampling-rate=0.10 --log-prefix="lat-$row" postgres
+        else
+            set -- /bin/sched-count "$phase" /tmp/enter-pg /tmp/hb-run -g 64 -l 1000
+        fi
         printf 'WORKLOAD'
         printf ' %s' "$@"
         printf '\n'
@@ -166,18 +196,29 @@ for phase in $phases; do
             snap > map-after
             cat "$s/root/events" > events-after
         fi
-        cat summary
-        sed 's/^/PG-STDERR /' pg-err
-        grep -q '^number of failed transactions: 0 (' summary
-        awk 'NF >= 6 && $3 ~ /^[0-9]+$/ {print $3; next} {bad=1} END {exit bad+0}' \
-            lat-"$row".* > durations
-        sort -n durations > sorted
-        n=$(wc -l < sorted)
-        test "$n" -ge 1000
-        awk -v n="$n" 'NR==int((99*n+99)/100) {a=$1}
-            NR==int((999*n+999)/1000) {b=$1}
-            END {if (n!=NR || a<=0 || b<a) exit 1; print "LATENCY", n, a, b}' sorted
-        rm -f lat-"$row".*
+        if test "$workload" = pg; then
+            cat summary
+            sed 's/^/PG-STDERR /' pg-err
+            grep -q '^number of failed transactions: 0 (' summary
+            awk 'NF >= 6 && $3 ~ /^[0-9]+$/ {print $3; next} {bad=1} END {exit bad+0}' \
+                lat-"$row".* > durations
+            sort -n durations > sorted
+            n=$(wc -l < sorted)
+            test "$n" -ge 1000
+            awk -v n="$n" 'NR==int((99*n+99)/100) {a=$1}
+                NR==int((999*n+999)/1000) {b=$1}
+                END {if (n!=NR || a<=0 || b<a) exit 1; print "LATENCY", n, a, b}' sorted
+            rm -f lat-"$row".*
+        else
+            echo 'HB-OUTPUT-BEGIN'
+            cat summary
+            echo 'HB-OUTPUT-END'
+            sed 's/^/HB-STDERR /' pg-err
+            test ! -s pg-err
+            grep -qx 'populated 0' /sys/fs/cgroup/pg/cgroup.events
+            echo 'HB-CGROUP-POPULATED 0'
+            echo 'HB-EXIT 0'
+        fi
         check_load
         if test "$tag" = F; then
             sed 's/^/BPF BEFORE /' map-before
@@ -195,5 +236,5 @@ for phase in $phases; do
     order=$second
 done
 test "$row" -eq 16
-/tmp/enter-pg pg_ctl -D data -m fast -w stop
+if test "$workload" = pg; then /tmp/enter-pg pg_ctl -D data -m fast -w stop; fi
 echo COST-FINISHED
