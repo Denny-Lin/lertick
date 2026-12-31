@@ -573,7 +573,31 @@ static __always_inline int probe_list_slot(struct task_struct *p,
 }''')
 
 
+def remotetie(src):
+    src = replace(src, "(k == *raw && time_before(a, *at))))) {", """(k == *raw && (time_before(a, *at) ||
+					 (a == *at && (u32)*best < (u32)cpu &&
+					  (u32)dsq > (u32)cpu)))))) {""")
+    src = replace(src, " * equal one only if runnable since an earlier jiffy. True for a head that",
+                  " * equal one if runnable since an earlier jiffy or preferred in an\n"
+                  " * exact tie. True for a head that")
+    src = replace(src, """ * the head runnable since the earlier jiffy; at the same jiffy too, the
+ * head found first: this CPU's preferred DSQ, read first as its tasks were
+ * queued on this CPU's run queue and taking one locks no other CPU's
+ * (scx_dsq_move() locks the run queue of the task it moves), then the
+ * other CPUs' in CPU order.""", """ * the head runnable since the earlier jiffy. In an exact tie, prefer this
+ * CPU's preferred DSQ, read first as its tasks were queued on this CPU's
+ * run queue. Other CPUs' queues are read in CPU order; their exact ties
+ * prefer the first CPU after this one, wrapping at the end.""")
+    return replace(src, """ * arrival (to a jiffy, as their heads compare); then the queue scanned
+ * first: this CPU's, then within the all-CPU list this CPU's preferred DSQ
+ * (see weigh_all()), the other preferred DSQs, then the DSQs of this CPU's
+ * lists, the lower list first.""", """ * arrival (to a jiffy, as their heads compare). Exact ties go to this
+ * CPU's queue first, then the all-CPU list with its own preference
+ * (see weigh_all()), then the lower list ID.""")
+
+
 variants = {
+    'remotetie': remotetie,
     'slotfirst': slotfirst,
     'loopwalk': loopwalk,
     'foundarg': foundarg, 'stackkey': stackkey, 'shiftarg': shiftarg, 'chargearg': chargearg, 'blockwalk': blockwalk, 'blockcall': blockcall, 'barrierreg': barrierreg, 'mapreuse': mapreuse,
