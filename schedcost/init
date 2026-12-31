@@ -36,6 +36,14 @@ grep -m 1 '^flags' /proc/cpuinfo | grep -qw hypervisor
 mkdir /sys/fs/cgroup/pg
 test -r /sys/fs/cgroup/pg/cpu.stat
 test -z "$(cat /sys/fs/cgroup/cgroup.subtree_control)"
+if test -r /path-mode; then
+    test -n "${observer_period:-}"
+    pg_cohort=$(stat -c %i /sys/fs/cgroup/pg)
+    test "$pg_cohort" -gt 1
+    printf '%s\n' "$pg_cohort" > "$observer/cohort"
+    test "$(cat "$observer/cohort")" = "$pg_cohort"
+    echo "PG-COHORT $pg_cohort"
+fi
 echo "CPU-CONTROLLERS none"
 export PATH=/usr/lib/postgresql/18/bin:/usr/bin:/bin LC_ALL=C HOME=/tmp/pg USER=lab
 mkdir /tmp/pg
@@ -126,6 +134,11 @@ for phase in $phases; do
             echo "$wake_period" > "$observer/wake_period"
             test "$(cat "$observer/wake_period")" -eq "$wake_period"
             echo "ORIGIN-WAKE-PERIOD $wake_period"
+            if test -n "${pg_cohort:-}"; then
+                printf '%s\n' "$row" > "$observer/epoch"
+                test "$(cat "$observer/epoch")" = "$row"
+                sed 's/^/EPISODE BEFORE /' "$observer/episodes"
+            fi
             sed 's/^/ORIGIN BEFORE /' "$observer/stats"
             export SCHED_ORIGIN_PERIOD="$observer_period"
         fi
@@ -149,6 +162,9 @@ for phase in $phases; do
             unset SCHED_ORIGIN_PERIOD
             test "$(cat "$observer/period")" -eq 0
             sed 's/^/ORIGIN AFTER /' "$observer/stats"
+            if test -n "${pg_cohort:-}"; then
+                sed 's/^/EPISODE AFTER /' "$observer/episodes"
+            fi
         fi
         if test "$tag" = F; then
             snap > map-after

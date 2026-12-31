@@ -29,6 +29,7 @@ chmod 755 rootfs/init
 cp kernel-images/config rootfs/boot/config-7.0.0-schedorigin
 printf '%s\n' "$replica" > rootfs/replica
 printf '%s\n' "$period" > rootfs/origin-period
+touch rootfs/path-mode
 (cd rootfs; find . -print0 | cpio --null -o -H newc | gzip -1 > ../boot.cpio.gz)
 sha256sum kernel-images/{kernel,config} boot.cpio.gz > result/kernel-image
 sudo -n timeout --kill-after=10s 1000s qemu-system-x86_64 -nodefaults -no-reboot -display none \
@@ -42,4 +43,5 @@ grep -Fxq 'KERNEL 7.0.0-schedorigin x86_64' result/serial.log
 digest=$(sha256sum bin/base/scx_lertick | cut -d' ' -f1)
 python3 schedcost/read.py result/serial.log "$replica" "$digest" > result/windows.tsv
 python3 schedorigin/audit.py result/serial.log "$replica" "$digest" > result/origin.tsv
-cat result/origin.tsv
+python3 schedpath/read.py result/serial.log "$replica" "$digest" > result/episodes.tsv
+cat result/episodes.tsv

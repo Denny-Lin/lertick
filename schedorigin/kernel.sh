@@ -34,14 +34,16 @@ done
     gcc --version
     pahole --version
 } > kernel-evidence/toolchain
-python3 schedorigin/patch.py
-git -C linux-lab add -N kernel/sched/{schedorigin.c,schedorigin.h}
+python3 schedpath/patch.py
+git -C linux-lab add -N kernel/sched/{episode.c,schedorigin.c,schedorigin.h,schedpath.h}
 git -C linux-lab diff --check
 git -C linux-lab diff --name-only > kernel-evidence/changed-files
-printf '%s\n' kernel/sched/{Makefile,core.c,ext.c,schedorigin.c,schedorigin.h} |
+printf '%s\n' include/linux/sched.h \
+    kernel/sched/{Makefile,core.c,episode.c,ext.c,schedorigin.c,schedorigin.h,schedpath.h} |
     cmp - kernel-evidence/changed-files
 git -C linux-lab diff > kernel-evidence/observer.diff
-sha256sum schedorigin/{patch.py,schedorigin.c,schedorigin.h,kernel.sh} > kernel-evidence/observer-hashes
+sha256sum schedorigin/{patch.py,schedorigin.c,schedorigin.h,kernel.sh} \
+    schedpath/{patch.py,episode.c,episode.h} > kernel-evidence/observer-hashes
 make -C linux-lab O="$out" -j"$(nproc)" prepare > kernel-evidence/prepare.log 2>&1 || {
     tail -100 kernel-evidence/prepare.log
     exit 1
