@@ -1,0 +1,23 @@
+name: Compare keeping the original CPU on pinned wakeups
+on:
+  push:
+    branches: ['bench/lertick-affine-wake-1231']
+    paths: ['.github/workflows/affine-wake.yml', 'affinewake/*.c', 'affinewake/*.sh', 'affinewake/*.inc', 'bench/candidate.py', 'repeat/build.sh', 'repeat/native.py', 'pin8/init', 'guest/init', 'guest/report.py']
+permissions:
+  contents: read
+jobs:
+  native:
+    uses: ./.github/workflows/repeat.yml
+    with:
+      trials: '["priorcpu"]'
+      pg-seconds: 30
+  guest:
+    strategy:
+      fail-fast: false
+      matrix:
+        replica: [1, 2]
+    uses: ./.github/workflows/repeat-guest.yml
+    with:
+      trials: '["priorcpu"]'
+      artifact-suffix: -${{ matrix.replica }}
+      pg-seconds: 30
