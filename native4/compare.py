@@ -94,12 +94,12 @@ def do_run(replica):
     save('complete', dict(host=host, replica=replica, started_seq=started_seq, binary=binary))
 
 
-def validate_window(folder, label, arm, sequence, binary):
+def validate_window(folder, label, arm, sequence, binary, seconds=SECONDS):
     payload = json.loads((folder / (label + '.json')).read_text())
     row, pg, loader = (payload[key] for key in ('row', 'pg', 'loader'))
     require(row['label'] == label and row['tag'] == arm and loader['seq'] == sequence, 'wrong window identity')
     require(len(re.findall(r'^pgbench \(18\.\d+(?:[. )])', pg, re.M)) == 1 and
-            re.findall(r'^duration:\s+(\d+) s$', pg, re.M) == [str(SECONDS)] and
+            re.findall(r'^duration:\s+(\d+) s$', pg, re.M) == [str(seconds)] and
             re.findall(r'^transaction type: (.*)$', pg, re.M) == ['<builtin: select only>'] and
             re.findall(r'^number of clients:\s+(\d+)$', pg, re.M) == ['16'] and
             re.findall(r'^number of threads:\s+(\d+)$', pg, re.M) == ['4'] and
@@ -107,9 +107,9 @@ def validate_window(folder, label, arm, sequence, binary):
             re.findall(r'^number of failed transactions:\s+(\d+) ', pg, re.M) == ['0'], 'wrong workload or failed PG')
     require(re.findall(r'^number of transactions actually processed:\s+(\d+)$', pg, re.M) == [str(row['tx'])] and
             [float(v) for v in re.findall(r'^tps = (\d+(?:\.\d+)?) ', pg, re.M)] == [row['tps']] and
-            row['tps'] > 0 and abs(row['tx'] / row['tps'] - SECONDS) < 1.5 and
-            SECONDS - .2 <= row['wall'] <= SECONDS + 3, 'inconsistent transaction count or elapsed time')
-    if arm == F:
+            row['tps'] > 0 and abs(row['tx'] / row['tps'] - seconds) < 1.5 and
+            seconds - .2 <= row['wall'] <= seconds + 3, 'inconsistent transaction count or elapsed time')
+    if arm != E:
         log = (folder / (label + '.loader')).read_text(errors='replace')
         require(loader['sha'] == binary and loader['before'] and loader['after'] and
                 'EXIT: unregistered from user space' in log, 'F identity, unload or scheduler events')

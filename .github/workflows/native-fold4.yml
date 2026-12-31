@@ -1,0 +1,75 @@
+name: Test ordinary scan specialization on four hosted CPUs
+on:
+  push:
+    branches: ['bench/lertick-native-fold4']
+    paths: ['.github/workflows/native-fold4.yml', 'native-fold4/**', 'native4/compare.py']
+permissions:
+  contents: read
+jobs:
+  measure:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 38
+    strategy:
+      fail-fast: false
+      matrix:
+        replica: [1, 2]
+    env:
+      BPF_CLANG: clang-20
+      CARGO_INCREMENTAL: '0'
+      PYTHONPATH: 'bench:native4'
+      REPLICA: ${{ matrix.replica }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: Denny-Lin/scx
+          ref: 0bf0da8aae16474053fe8e782303be1a683be26a
+          path: scx
+          persist-credentials: false
+      - name: Verify and build clean F and the scan candidate
+        run: |
+          set -euo pipefail
+          mkdir -p result bin/base bin/fold4
+          uname -mr > result/host-kernel
+          lscpu > result/host-cpu
+          git rev-parse HEAD > result/experiment-sha
+          test "$(nproc)" = 4
+          test "$(git -C scx rev-parse HEAD)" = 0bf0da8aae16474053fe8e782303be1a683be26a
+          grep -Fx disabled /sys/kernel/sched_ext/state
+          grep -Fx 0 /proc/sys/kernel/bpf_stats_enabled
+          destination=scx/scheds/experimental/scx_lertick
+          diff -ru src "$destination/src"
+          for file in Cargo.toml build.rs LICENSE; do cmp "$file" "$destination/$file"; done
+          python3 -B native4/compare.py selftest
+          python3 -B native-fold4/compare_fold.py selftest
+          python3 -B native-fold4/variant.py src/bpf/main.bpf.c result/fold4.bpf.c
+          sudo apt-get -o Acquire::Retries=3 update -qq
+          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends clang-20 llvm-20 libclang-20-dev libelf-dev libbpf-dev libzstd-dev libcap-ng-dev pkg-config protobuf-compiler postgresql-18 postgresql-client-18
+          clang-20 --version > result/compiler
+          (cd scx && cargo build --release --locked -p scx_lertick)
+          cp scx/target/release/scx_lertick bin/base/
+          cp result/fold4.bpf.c "$destination/src/bpf/main.bpf.c"
+          (cd scx && cargo build --release --locked -p scx_lertick)
+          cp scx/target/release/scx_lertick bin/fold4/
+          if cmp -s bin/base/scx_lertick bin/fold4/scx_lertick; then exit 1; fi
+          cc -Wall -Wextra -Werror -O2 bench/snap.c -lbpf -o snap
+          sed 's/CPU_SET(7, \&want);/CPU_SET(3, \&want);/' guest/share.c > result/share4.c
+          test "$(diff -U0 guest/share.c result/share4.c | grep -c '^[-+][^-+]')" = 2
+          cc -Wall -Wextra -Werror -O2 result/share4.c -pthread -o share
+          sha256sum src/bpf/main.bpf.c result/fold4.bpf.c bin/{base,fold4}/scx_lertick \
+            snap share result/share4.c native4/compare.py native-fold4/* > result/hashes
+      - name: Check the two scheduler sources against the same replay
+        run: bash native-fold4/replay.sh
+      - name: Check worker service and compare clean performance on four CPUs
+        run: |
+          set -euo pipefail
+          sudo -n env PYTHONPATH=bench:native4 PYTHONDONTWRITEBYTECODE=1 python3 -u native-fold4/compare_fold.py run "$REPLICA" | tee result/serial.log
+          python3 -B native-fold4/compare_fold.py read "$REPLICA" result | tee result/summary.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-fold4-${{ matrix.replica }}
+          path: result
+          retention-days: 30
