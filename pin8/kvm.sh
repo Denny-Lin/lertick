@@ -48,6 +48,7 @@ elif test "$*" = 'base peekcount E'; then
     grep -Fxq 7.0.0-peekcount kernel-images/release
     cp kernel-images/config rootfs/boot/config-7.0.0-peekcount
 else
+    if test "$*" = 'base codegen E'; then printf '%s\n' "$cpus" > rootfs/pg-cpus; fi
     pkg=$(apt-cache depends linux-image-generic | awk '/Depends: linux-image-7.*-generic$/ && !v++ {print $2}')
     [[ "$pkg" == linux-image-7.*-generic ]]
     apt-get download "$pkg"

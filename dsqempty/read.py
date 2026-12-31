@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Validate paired windows, binaries and rebind receipts from the guests."""
+from contextlib import redirect_stdout
+from io import StringIO
 import json
 from math import expm1, log
 from pathlib import Path
@@ -8,6 +10,7 @@ from statistics import median
 import sys
 
 BASE, TRIAL, EEVDF = ARMS = ('base', 'dsqempty', 'E')
+CODEGEN = 'codegen'
 ORDER = '''E
 base base base dsqempty dsqempty base dsqempty base base dsqempty
 base base dsqempty base base dsqempty base dsqempty dsqempty base
@@ -34,7 +37,7 @@ def receipts(block, prefix):
     return [line for line in block.splitlines() if line.startswith(prefix + ' ')]
 
 
-def success(serial):
+def success(serial, trial):
     lines = serial.splitlines()
     done = [i for i, line in enumerate(lines) if line.startswith('DONE ')]
     finished = [i for i, line in enumerate(lines) if line == 'SHARE-FINISHED']
@@ -42,13 +45,14 @@ def success(serial):
     require(done and len(finished) == len(exits) == 1 and
             done[-1] < finished[0] < exits[0][0] and exits[0][1] == 'GUEST-EXIT 0',
             'guest did not finish once after its last window')
-    one(r'^7\.0\.0-dsqempty x86_64$', serial)
+    release = r'7\.0\.0-dsqempty' if trial == TRIAL else r'7\.0\.0-[0-9]+-generic'
+    one(rf'^{release} x86_64$', serial)
     one(r'^GUEST-POSSIBLE 0-7$', serial)
 
 
-def hashes(manifest):
+def hashes(manifest, trial=TRIAL):
     digests = {tag: one(rf'^({DIGEST})  bin/{tag}/scx_lertick$', manifest)
-               for tag in (BASE, TRIAL)}
+               for tag in (BASE, trial)}
     require(len(set(digests.values())) == 2, 'identical loader binaries')
     return digests
 
@@ -110,8 +114,8 @@ def check_stats(arm, block, seen):
     require(all(v >= 0 for v in delta) and sum(delta[8:16]) > 0, 'invalid stats counter deltas')
 
 
-def check_pg(serial, digests, seconds, mask):
-    success(serial)
+def check_pg(serial, digests, seconds, mask, trial=TRIAL):
+    success(serial, trial)
     require(one(r'^PG-SECONDS (\d+)$', serial) == str(seconds), 'wrong PG seconds')
     require(one(r'^PG-MASK (.+)$', serial) == mask and
             one(r'^Cpus_allowed_list:[ \t]+(.+)$', serial) == mask, 'wrong PG affinity')
@@ -121,7 +125,8 @@ def check_pg(serial, digests, seconds, mask):
     rows = []
     seq = None
     seen_maps = set()
-    for index, (block, arm) in enumerate(zip(blocks, ORDER, strict=True), 1):
+    order = (trial if arm == TRIAL else arm for arm in ORDER)
+    for index, (block, arm) in enumerate(zip(blocks, order, strict=True), 1):
         require(block.startswith(f'{index} {arm}\n') and
                 receipts(block, 'DONE') == [f'DONE {arm}'], f'wrong order in window {index}')
         expected = [f'LIVE-BINARY {arm} {digests[arm]}'] if arm in digests else []
@@ -152,38 +157,43 @@ def check_pg(serial, digests, seconds, mask):
     return rows
 
 
-def summarize(rows):
+def summarize(rows, trial):
     controls, pairs = [], []
     for (arm, a), (other, b) in zip(rows[1:-1:2], rows[2:-1:2], strict=True):
         if arm == other == BASE:
             controls.append((a, b))
         else:
-            require({arm, other} == {BASE, TRIAL}, 'invalid paired arms')
+            require({arm, other} == {BASE, trial}, 'invalid paired arms')
             pairs.append((a, b) if arm == BASE else (b, a))
     require(len(controls) == 3 and len(pairs) == 12, 'wrong paired counts')
-    print('metric\tmedian_candidate_pct\tmax_abs_FF_pct\thigher_pairs\tmedian_F\tmedian_candidate\tmedian_E_bookends')
+    print('metric\tmedian_candidate_pct\tmax_abs_FF_pct\thigher_pairs\tlower_pairs\tties\tmedian_F\tmedian_candidate\tmedian_E_bookends')
     for i, metric in enumerate(METRICS[:-1]):
         changes = [log(c[i] / f[i]) for f, c in pairs]
         same = max(abs(log(b[i] / a[i])) for a, b in controls)
+        higher = sum(value > 0 for value in changes)
+        lower = sum(value < 0 for value in changes)
         print(metric, 100 * expm1(median(changes)), 100 * expm1(same),
-              sum(value > 0 for value in changes), median(f[i] for f, _ in pairs),
+              higher, lower, len(pairs) - higher - lower, median(f[i] for f, _ in pairs),
               median(c[i] for _, c in pairs), median((rows[0][1][i], rows[-1][1][i])), sep='\t')
-    print('steal_ticks_tx', 'NA', 'NA', sum(c[-1] > f[-1] for f, c in pairs),
+    higher = sum(c[-1] > f[-1] for f, c in pairs)
+    lower = sum(c[-1] < f[-1] for f, c in pairs)
+    print('steal_ticks_tx', 'NA', 'NA', higher, lower, len(pairs) - higher - lower,
           median(f[-1] for f, _ in pairs), median(c[-1] for _, c in pairs),
           median((rows[0][1][-1], rows[-1][1][-1])), sep='\t')
 
 
-def check_service(serial, digests, rebind_manifest):
-    success(serial)
+def check_service(serial, digests, rebind_manifest, trial=TRIAL):
+    success(serial, trial)
     worker = one(rf'^({DIGEST})  rootfs/bin/rebind$', rebind_manifest)
     require(receipts(serial, 'AFFINITY-TEST-BINARY') == [f'AFFINITY-TEST-BINARY {worker}  /bin/rebind'],
             'wrong affinity worker binary')
     *blocks, tail = re.split(r'^DONE ([^\n]+)$', serial, flags=re.M)
-    require(tuple(blocks[1::2]) == ARMS and not any(receipts(tail, name) for name in
+    arms = (BASE, trial, EEVDF)
+    require(tuple(blocks[1::2]) == arms and not any(receipts(tail, name) for name in
             ('SERVICE-BINARY', 'GROUP-KFUNC', 'REBIND', 'REBIND-WORKER', 'REBIND-DONE')),
             'incomplete service arms or extra receipt')
     seq = None
-    for arm, block in zip(ARMS, blocks[::2], strict=True):
+    for arm, block in zip(arms, blocks[::2], strict=True):
         expected = [f'SERVICE-BINARY {arm} {digests[arm]}'] if arm in digests else []
         require(receipts(block, 'SERVICE-BINARY') == expected, f'wrong service binary for {arm}')
         group_links(arm, block)
@@ -242,6 +252,11 @@ LATENCY 3000 200 333
     rows = check_pg(serial, digests, 30, '0-3')
     require(len(rows) == 32 and sum(arm == TRIAL for arm, _ in rows) == 12 and
             rows[1][1] == (1000, 12 / 30000, 2 / 30000, 200, 333, 0), 'fixture metrics')
+    output = StringIO()
+    with redirect_stdout(output):
+        summarize(rows, TRIAL)
+    require(one(r'^p99_us\t[0-9.]+\t[0-9.]+\t(\d+\t\d+\t\d+)\t', output.getvalue()) == '0\t0\t12',
+            'identical tails must be ties')
     for previous, replacement, reason in (
         ('MEASURE 2 base', 'MEASURE 2 dsqempty', 'wrong order'),
         (f'LIVE-BINARY base {f}', f'LIVE-BINARY base {candidate}', 'wrong binary'),
@@ -286,6 +301,13 @@ LATENCY 3000 200 333
     service += tail
     rebind = f'{worker}  rootfs/bin/rebind\n'
     check_service(service, digests, rebind)
+    codegen_manifest = f'{f}  bin/base/scx_lertick\n{candidate}  bin/codegen/scx_lertick\n'
+    codegen_digests = hashes(codegen_manifest, CODEGEN)
+    def codegen_log(log):
+        return log.replace(links, '').replace('7.0.0-dsqempty', '7.0.0-56-generic').replace(TRIAL, CODEGEN)
+    require(len(check_pg(codegen_log(serial), codegen_digests, 30, '0-3', CODEGEN)) == 32,
+            'codegen fixture window count')
+    check_service(codegen_log(service), codegen_digests, rebind, CODEGEN)
     try:
         check_service(service.replace('REBIND-WORKER 3 448', 'REBIND-WORKER 3 447', 1), digests, rebind)
     except ValueError as exc:
@@ -300,13 +322,15 @@ if __name__ == '__main__':
         print('guest reader selftest and sixteen controls passed')
         sys.exit(0)
     mode, serial_path, hash_path, *args = sys.argv[1:]
+    trial = CODEGEN if mode.endswith('-codegen') else TRIAL
+    mode = mode.removesuffix('-codegen')
     serial = Path(serial_path).read_text()
-    digests = hashes(Path(hash_path).read_text())
+    digests = hashes(Path(hash_path).read_text(), trial)
     if mode == 'pg':
         seconds, mask = args
-        summarize(check_pg(serial, digests, int(seconds), mask))
+        summarize(check_pg(serial, digests, int(seconds), mask, trial), trial)
     else:
         require(mode == 'service', 'unknown reader mode')
         rebind_path, = args
-        check_service(serial, digests, Path(rebind_path).read_text())
+        check_service(serial, digests, Path(rebind_path).read_text(), trial)
         print('service loader hashes, kfuncs and rebind receipts verified')

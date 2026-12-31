@@ -19,11 +19,14 @@ for tag in "$@"; do
 done
 
 mkdir -p rootfs/boot
+case "$*" in
+    'base dsqempty E'|'base codegen E')
+        cc -static -O2 -Wall -Wextra -Werror dsqempty/rebind.c -o rootfs/bin/rebind
+        sha256sum rootfs/bin/rebind > result/rebind-binary ;;
+esac
 if test "$*" = 'base dsqempty E'; then
     kernel=kernel-images/kernel
     cp dsqempty/kfunc.sh rootfs/bin/verify-group
-    cc -static -O2 -Wall -Wextra -Werror dsqempty/rebind.c -o rootfs/bin/rebind
-    sha256sum rootfs/bin/rebind > result/rebind-binary
     (cd kernel-images && sha256sum -c SHA256SUMS)
     grep -Fxq 7.0.0-dsqempty kernel-images/release
     cp kernel-images/config rootfs/boot/config-7.0.0-dsqempty

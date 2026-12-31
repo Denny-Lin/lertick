@@ -30,12 +30,14 @@ set +x
 check_affine=0
 check_peekcount=0
 check_group=0
+check_rebind=0
 case "$(cat /cases)" in
     'base peekcount E') check_peekcount=1; check_affine=1 ;;
-    'base dsqempty E') check_group=1; check_affine=1 ;;
+    'base dsqempty E') check_group=1; check_affine=1; check_rebind=1 ;;
+    'base codegen E') check_affine=1; check_rebind=1 ;;
     'base priorcpu E'|'base maskedsync E') check_affine=1 ;;
 esac
-if test "$check_group" -eq 1; then
+if test "$check_rebind" -eq 1; then
     test "$(cat /sys/devices/system/cpu/possible)" = 0-7
     echo "GUEST-POSSIBLE $(cat /sys/devices/system/cpu/possible)"
     sha256sum /bin/rebind | sed 's/^/AFFINITY-TEST-BINARY /'
@@ -60,10 +62,10 @@ for tag in $(cat /cases); do
             printf 'SERVICE-BINARY %s %s\n' "$tag" "${live%% *}"
         fi
         if test "$check_peekcount" -eq 1; then sh /bin/verify-peekcount "$tag" loader; fi
-        if test "$check_group" -eq 1; then
+        if test "$check_rebind" -eq 1; then
             printf 'LOAD-SEQ %s %s\n' "$seq0" "$(cat "$s/enable_seq")"
-            sh /bin/verify-group "$tag" loader
         fi
+        if test "$check_group" -eq 1; then sh /bin/verify-group "$tag" loader; fi
     fi
     for width in 1 2 3 4 5 6 7 8; do
         for mode in equal mixed; do
@@ -73,7 +75,7 @@ for tag in $(cat /cases); do
             cat "$f"
         done
     done
-    if test "$check_group" -eq 1; then
+    if test "$check_rebind" -eq 1; then
         echo "REBIND $tag"
         timeout 20s rebind
         echo "REBIND-DONE $tag"
@@ -82,7 +84,7 @@ for tag in $(cat /cases); do
         grep -qx enabled "$s/state"
         cat "$s/root/events"
         test "$(cat "$s/enable_seq")" -eq $((seq0+1))
-        if test "$check_group" -eq 1; then
+        if test "$check_rebind" -eq 1; then
             printf 'LOAD-SEQ-END %s\n' "$(cat "$s/enable_seq")"
         fi
         kill -INT "$pid"

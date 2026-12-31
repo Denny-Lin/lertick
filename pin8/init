@@ -67,7 +67,7 @@ case "$(cat /cases)" in
     'base move progress owner E')
         order='E base base base move progress base base owner move base base progress owner base base owner progress base base move owner base base progress move base E'
         expected=28 ;;
-    'base snapshot E'|'base prefwalk E'|'base wordloop E'|'base splitwalk E'|'base departed E'|'base foundarg E'|'base stackkey E'|'base shiftarg E'|'base chargearg E'|'base blockwalk E'|'base blockcall E'|'base barrierreg E'|'base mapreuse E'|'base priorcpu E'|'base maskedsync E'|'base peekcount E'|'base dsqempty E')
+    'base snapshot E'|'base prefwalk E'|'base wordloop E'|'base splitwalk E'|'base departed E'|'base foundarg E'|'base stackkey E'|'base shiftarg E'|'base chargearg E'|'base blockwalk E'|'base blockcall E'|'base barrierreg E'|'base mapreuse E'|'base priorcpu E'|'base maskedsync E'|'base peekcount E'|'base dsqempty E'|'base codegen E')
         # Within each block, A/A followed by four balanced F/trial pairs.
         set -- $(cat /cases)
         trial=$2
@@ -78,6 +78,10 @@ case "$(cat /cases)" in
             E"
         expected=32 ;;
     *) exit 2 ;;
+esac
+case "${trial:-}" in
+    dsqempty|codegen) verify_seq=1 ;;
+    *) verify_seq=0 ;;
 esac
 for tag in $order; do
     grep -qx disabled "$s/state"
@@ -97,17 +101,17 @@ for tag in $order; do
     echo "MEASURE $i $tag"
     if test "$tag" != E; then
         case "${trial:-}" in
-            priorcpu|maskedsync|peekcount|dsqempty)
+            priorcpu|maskedsync|peekcount|dsqempty|codegen)
                 live=$(sha256sum /proc/"$pid"/exe)
                 packaged=$(sha256sum /arms/"$tag"/scx_lertick)
                 test "${live%% *}" = "${packaged%% *}"
                 printf 'LIVE-BINARY %s %s\n' "$tag" "${live%% *}" ;;
         esac
         if test "${trial:-}" = peekcount; then sh /bin/verify-peekcount "$tag" loader; fi
-        if test "${trial:-}" = dsqempty; then
+        if test "$verify_seq" -eq 1; then
             printf 'LOAD-SEQ %s %s\n' "$seq0" "$(cat "$s/enable_seq")"
-            sh /bin/verify-group "$tag" loader
         fi
+        if test "${trial:-}" = dsqempty; then sh /bin/verify-group "$tag" loader; fi
     fi
     pg -n -S -s 10 -c 16 -j 4 -T 2 > warm
     if test "$tag" != E; then snap > start; fi
@@ -132,7 +136,7 @@ for tag in $order; do
         grep -qx enabled "$s/state"
         cat "$s/root/events"
         test "$(cat "$s/enable_seq")" -eq $((seq0+1))
-        if test "${trial:-}" = dsqempty; then
+        if test "$verify_seq" -eq 1; then
             printf 'LOAD-SEQ-END %s\n' "$(cat "$s/enable_seq")"
         fi
         kill -INT "$pid"
