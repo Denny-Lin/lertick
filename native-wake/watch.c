@@ -54,7 +54,7 @@ int main(int argc, char **argv)
 	struct bpf_link *links[3] = {};
 	struct bpf_object *obj;
 	struct record r;
-	__u32 ids[20], zero = 0, flag = 1;
+	__u32 ids[20], zero = 0, flag = 1, client = 0;
 	__u64 start, stop;
 	int fd, gatefd, rc = 1;
 
@@ -74,7 +74,12 @@ int main(int argc, char **argv)
 		memset(&r, 0, sizeof(r));
 		if (strspn(argv[i+1], "0123456789:") != strlen(argv[i+1]) ||
 		    sscanf(argv[i+1], "%7u:%7u%c", &ids[i], &r.tgid, &extra) != 2 ||
-		    !ids[i] || !r.tgid || bpf_map_update_elem(fd, &ids[i], &r, BPF_NOEXIST))
+		    !ids[i] || !r.tgid)
+			goto out;
+		if (!i)
+			client = r.tgid;
+		r.client = client;
+		if ((i < 4) != (r.tgid == client) || bpf_map_update_elem(fd, &ids[i], &r, BPF_NOEXIST))
 			goto out;
 	}
 	for (int i = 0; i < 3; i++) {
@@ -110,7 +115,15 @@ int main(int argc, char **argv)
 		FIELD(ins); FIELD(outs); FIELD(misses); FIELD(bad);
 		FIELD(waking); FIELD(ready); FIELD(target_change); FIELD(run_change);
 		FIELD(net_change); FIELD(known_cpu);
+		FIELD(unknown_run); FIELD(unknown_late);
 #undef FIELD
+		printf(",\"client\":%u,\"route\":[", r.client);
+		for (int j = 0; j < 64; j++)
+			printf("%s%llu", j ? "," : "", r.route[j]);
+		printf("],\"late\":[");
+		for (int j = 0; j < 64; j++)
+			printf("%s%llu", j ? "," : "", r.late[j]);
+		printf("]");
 		printf(",\"activate\":"); emit(&r.activate);
 		printf(",\"wait\":"); emit(&r.wait);
 		printf(",\"total\":"); emit(&r.total);

@@ -12,6 +12,7 @@ import time
 from compare import capacity, raw_samples, require, validate_window
 from profile import lag
 from tracecheck import roles, parse_trace
+from routes import split
 
 ORDER = ('Fc Ec Et Ft', 'Ec Ft Fc Et', 'Ft Et Ec Fc', 'Et Fc Ft Ec')
 DURATION = 14
@@ -112,7 +113,7 @@ def run(replica):
     rate = 0
     with postgres('0-3',major=18) as (bench,root,common):
         require(common == workload(0)[:-1], 'wrong workload')
-        for stage in ('sat','rate'):
+        for stage in ('sat',):
             rows = []
             for label, tag, trace in layout(replica,stage):
                 def client(*opts):
@@ -129,7 +130,7 @@ def run(replica):
                 rate = target(rows)
                 print('OFFERED',rate)
     require(capacity() == host and get('state') == 'disabled' and accounting.read_text().strip() == '0'
-            and int(get('enable_seq')) == seq+16 and sha('bin/base/scx_lertick') == digest,'cleanup')
+            and int(get('enable_seq')) == seq+8 and sha('bin/base/scx_lertick') == digest,'cleanup')
     save('complete',dict(replica=replica,host=host,binary=digest,sequence=seq,target=rate))
 
 
@@ -142,7 +143,7 @@ def read(replica,path):
     rate, seq, result = 0, m['sequence'], {}
     expected = set()
     traced = set()
-    for stage in ('sat','rate'):
+    for stage in ('sat',):
         rows = []
         for label,tag,trace in layout(replica,stage):
             expected.add(label)
@@ -159,6 +160,7 @@ def read(replica,path):
                 traced.add(label)
                 receipt = json.loads((path/(label+'.trace')).read_text())
                 row['roles'] = parse_trace(receipt, membership, rec['lo'], rec['hi'])
+                row['routes'] = split(receipt, membership, rec['pid'])
             if rate:
                 with gzip.open(path/(label+'.samples.gz'),'rb') as f:
                     row.update(lag(f,pg))

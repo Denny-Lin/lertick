@@ -14,8 +14,44 @@ struct record {
 	__u64 waking, ready, at_switch, last_out;
 	__u32 dest, old_cpu, blocked, tgid;
 	__u64 target_change, run_change, net_change, known_cpu;
+	__u32 client, issue_cpu, issuer, prior;
+	__u64 route[64], late[64], unknown_run, unknown_late;
 	struct distribution activate, wait, total;
 };
+
+/* issuer is zero unless the current TID belongs to the other worker group. */
+static inline __attribute__((always_inline)) void
+issuer_event(struct record *r, __u32 cpu, __u32 tid, __u32 tgid, __u32 observed_tgid)
+{
+	r->issue_cpu = cpu;
+	r->issuer = (tid && tgid && tgid == observed_tgid &&
+		     (tgid == r->client) != (r->tgid == r->client)) ? tid : 0;
+}
+
+/* A completed pair, including boundary cases without a prior switch-out. */
+static inline __attribute__((always_inline)) void
+route_event(struct record *r, __u32 cpu, __u64 ready_ns)
+{
+	__u32 group, index;
+
+	if (!r->outs) {
+		r->unknown_run += r->dest != cpu;
+		r->unknown_late += ready_ns >= 100000;
+		return;
+	}
+	if (r->issue_cpu >= 4 || r->old_cpu >= 4) {
+		r->bad++;
+		return;
+	}
+	group = !r->issuer ? 0 : !r->prior ? 1 : r->issuer == r->prior ? 2 : 3;
+	r->prior = r->issuer;
+	index = (group << 4) | ((r->issue_cpu == r->dest) << 3) |
+		((r->old_cpu != cpu) << 2) | ((r->dest != cpu) << 1) |
+		(r->old_cpu != r->dest);
+	r->route[index & 63]++;
+	if (ready_ns >= 100000)
+		r->late[index & 63]++;
+}
 
 static inline __attribute__((always_inline)) void
 observe(struct distribution *d, __u64 ns)
@@ -100,6 +136,7 @@ in_event(struct record *r, __u64 now, __u64 switches, __u32 cpu)
 	observe(&r->activate, r->ready - r->waking);
 	observe(&r->wait, now - r->ready);
 	observe(&r->total, now - r->waking);
+	route_event(r, cpu, now - r->ready);
 	r->run_change += r->dest != cpu;
 	if (r->outs) {
 		r->known_cpu++;

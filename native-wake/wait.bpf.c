@@ -53,8 +53,15 @@ int BPF_PROG(start_wake, struct task_struct *p)
 	__u64 now = bpf_ktime_get_ns();
 	struct record *r;
 
-	if (active() && (r = find_task(p)))
+	if (active() && (r = find_task(p))) {
+		__u64 sender = bpf_get_current_pid_tgid();
+		__u32 tid = sender;
+		struct record *other = bpf_map_lookup_elem(&times, &tid);
+
+		issuer_event(r, bpf_get_smp_processor_id(), tid, sender >> 32,
+			     other ? other->tgid : 0);
 		waking_event(r, now);
+	}
 	return 0;
 }
 
