@@ -21,7 +21,7 @@ struct {
 /* Reasons: 0 unsure, 1 no iterator member, 2 later, 3 ineligible,
  * 4 kernel move failed, 5 moved. 6 and 7 are terminal, without a move.
  */
-static __noinline int record_attempt(u64 start, u64 dsq, u32 why, u32 last, u32 cpu)
+__noinline int record_attempt(u64 start, u64 dsq, u32 why, u32 last, u32 cpu)
 {
 	u64 elapsed = bpf_ktime_get_ns() - start;
 	u32 zero = 0, slot;
@@ -111,5 +111,5 @@ if __name__=='__main__':
     s=Path('result/plain.bpf.c').read_text()
     a=s.index('__noinline u32 move_found(')
     Path('result/probe.h').write_text(RECORD[:RECORD.index('\nstruct {')]+
-        'static struct outcomes sample;\n'+RECORD[RECORD.index('static __noinline int record_attempt'):]+
+        'static struct outcomes sample;\n'+RECORD[RECORD.index('__noinline int record_attempt'):]+
         s[a:s.index('\n}',a)+2]+'\n')

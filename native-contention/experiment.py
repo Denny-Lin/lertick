@@ -49,6 +49,8 @@ def bracket(tag,label,call):
 
 def collect(replica):
     import run
+    default_args=run.args
+    run.args=lambda exe: default_args(exe)+(["--verbose"] if exe.parent.name in PROBES else [])
     host=capacity()
     def check():
         require(run.get('state')=='disabled' and capacity()==host and
