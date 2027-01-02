@@ -1,0 +1,99 @@
+name: Direct local winner on four hosted CPUs
+on:
+  push:
+    branches: ['bench/lertick-native-owner-0102']
+    paths: ['.github/workflows/native-owner.yml', 'native-owner/**']
+permissions:
+  contents: read
+jobs:
+  measure:
+    if: github.repository == 'Denny-Lin/lertick'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 48
+    strategy:
+      fail-fast: false
+      matrix:
+        replica: [1, 2]
+    env:
+      BPF_CLANG: clang-20
+      CARGO_INCREMENTAL: '0'
+      PYTHONPATH: 'bench:native4:native-fold4'
+      PYTHONDONTWRITEBYTECODE: '1'
+      REPLICA: ${{ matrix.replica }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Check host and replay the isolated change before building
+        run: |
+          set -euo pipefail
+          mkdir result bin bin/base bin/direct
+          uname -mr | tee result/host-kernel
+          grep -E '^7\.0\..* x86_64$' result/host-kernel
+          lscpu > result/host-cpu
+          git rev-parse HEAD > result/experiment-sha
+          test "$(nproc)" = 4
+          grep -Fx disabled /sys/kernel/sched_ext/state
+          grep -Fx 0 /proc/sys/kernel/bpf_stats_enabled
+          python3 -c 'import compare; print(compare.capacity())'
+          python3 native4/compare.py selftest
+          python3 native-owner/paired.py selftest "$REPLICA"
+          python3 native-owner/profile.py selftest "$REPLICA"
+          python3 native-owner/variant.py
+          diff -u src/bpf/main.bpf.c result/direct.bpf.c > result/variant.diff || test $? = 1
+          bash native-owner/replay.sh
+      - uses: actions/checkout@v6
+        with:
+          repository: Denny-Lin/scx
+          ref: 0bf0da8aae16474053fe8e782303be1a683be26a
+          path: reference
+          persist-credentials: false
+      - name: Build both binaries in a disposable workspace
+        run: |
+          set -euo pipefail
+          test "$(git -C reference rev-parse HEAD)" = 0bf0da8aae16474053fe8e782303be1a683be26a
+          mkdir buildspace
+          git -C reference archive HEAD | tar -xf - -C buildspace
+          destination=buildspace/scheds/experimental/scx_lertick
+          diff -ru src "$destination/src"
+          for file in Cargo.toml build.rs LICENSE; do cmp "$file" "$destination/$file"; done
+          sudo apt-get -o Acquire::Retries=3 update -qq
+          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends clang-20 llvm-20 libclang-20-dev libelf-dev libbpf-dev libzstd-dev libcap-ng-dev pkg-config protobuf-compiler postgresql-18 postgresql-client-18
+          clang-20 --version > result/compiler
+          (cd buildspace && cargo build --release --locked -p scx_lertick)
+          cp buildspace/target/release/scx_lertick bin/base/
+          cp result/direct.bpf.c "$destination/src/bpf/main.bpf.c"
+          (cd buildspace && cargo build --release --locked -p scx_lertick)
+          cp buildspace/target/release/scx_lertick bin/direct/
+          if cmp -s bin/base/scx_lertick bin/direct/scx_lertick; then exit 1; fi
+          cc -Wall -Wextra -Werror -O2 bench/snap.c -lbpf -o snap
+          sed 's/CPU_SET(7, \&want);/CPU_SET(3, \&want);/' guest/share.c > result/share4.c
+          test "$(diff -U0 guest/share.c result/share4.c | grep -c '^[-+][^-+]')" = 2
+          cc -Wall -Wextra -Werror -O2 result/share4.c -pthread -o share
+          sha256sum src/bpf/main.bpf.c result/direct.bpf.c bin/{base,direct}/scx_lertick \
+            snap share result/share4.c native4/compare.py native-fold4/compare_fold.py bench/run.py \
+            native-owner/* > result/hashes
+      - name: Worker service and saturated clean pairs
+        run: |
+          set -euo pipefail
+          sudo -n env PYTHONPATH="$PYTHONPATH" PYTHONDONTWRITEBYTECODE=1 python3 -u native-owner/paired.py run "$REPLICA" | tee result/serial.log
+          python3 native-owner/paired.py read "$REPLICA" | tee result/summary.json
+      - name: Separate process cost and equal-rate diagnostics
+        run: |
+          set -euo pipefail
+          sudo -n env PYTHONPATH="$PYTHONPATH" PYTHONDONTWRITEBYTECODE=1 python3 -u native-owner/profile.py run "$REPLICA" | tee result/profile.log
+          python3 native-owner/profile.py read "$REPLICA" > result/comparison.json
+      - name: Record final state and evidence checksums
+        if: always()
+        run: |
+          set -euo pipefail
+          cd result
+          grep -Fx disabled /sys/kernel/sched_ext/state | tee cleanup
+          grep -Fx 0 /proc/sys/kernel/bpf_stats_enabled | tee -a cleanup
+          find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-owner-${{ matrix.replica }}
+          path: result
+          retention-days: 30
