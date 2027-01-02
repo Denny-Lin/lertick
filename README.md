@@ -49,6 +49,11 @@ with many clients on the same machine.
 
 ## Results
 
+After checking fair CPU shares and continued progress, compare mixed
+workloads first by how long runnable tasks wait, then by throughput and
+CPU cost per job. For PostgreSQL, check p99 and p99.9 at the same load,
+then throughput within the latency target and CPU time per transaction.
+
 Before the final rebase, one 8-vCPU arm64 VM ran 12 paired PostgreSQL
 rounds alternating read-only and read-write transactions. Median paired
 throughput with `learn` was 2.50% higher than fixed `idle` and 6.37% higher
