@@ -1,0 +1,90 @@
+name: Wake position and time to running on four hosted CPUs
+on:
+  push:
+    branches: ['bench/lertick-native-keylag-0102']
+    paths: ['.github/workflows/native-keylag.yml', 'native-keylag/**']
+permissions:
+  contents: read
+jobs:
+  measure:
+    if: github.repository == 'Denny-Lin/lertick'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 48
+    strategy:
+      fail-fast: false
+      matrix:
+        replica: [1, 2]
+    env:
+      BPF_CLANG: clang-20
+      CARGO_INCREMENTAL: '0'
+      PYTHONPATH: 'bench:native4:native-owner:native-wake'
+      PYTHONDONTWRITEBYTECODE: '1'
+      REPLICA: ${{ matrix.replica }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Require four online host vCPUs and check the readers
+        run: |
+          set -euo pipefail
+          mkdir result bin bin/base bin/lag
+          uname -mr | tee result/host-kernel
+          grep -E '^7\.0\..* x86_64$' result/host-kernel
+          lscpu > result/host-cpu
+          git rev-parse HEAD > result/experiment-sha
+          test "$(nproc)" = 4
+          grep -Fx disabled /sys/kernel/sched_ext/state
+          grep -Fx 0 /proc/sys/kernel/bpf_stats_enabled
+          python3 -c 'import compare; print(compare.capacity())'
+          python3 native4/compare.py selftest
+          python3 native-keylag/test_reader_lag.py
+          cc -std=gnu11 -Wall -Wextra -Werror -O2 native-keylag/test.c -o lag-check
+          ./lag-check
+          python3 native-keylag/probe.py
+          diff -u src/bpf/main.bpf.c result/lag.bpf.c > result/instrument.diff || test $? = 1
+      - uses: actions/checkout@v6
+        with:
+          repository: Denny-Lin/scx
+          ref: 0bf0da8aae16474053fe8e782303be1a683be26a
+          path: reference
+          persist-credentials: false
+      - name: Build clean F and a disposable copy with wake counters
+        run: |
+          set -euo pipefail
+          test "$(git -C reference rev-parse HEAD)" = 0bf0da8aae16474053fe8e782303be1a683be26a
+          mkdir buildspace
+          git -C reference archive HEAD | tar -xf - -C buildspace
+          destination=buildspace/scheds/experimental/scx_lertick
+          diff -ru src "$destination/src"
+          for file in Cargo.toml build.rs LICENSE; do cmp "$file" "$destination/$file"; done
+          sudo apt-get -o Acquire::Retries=3 update -qq
+          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends clang-20 llvm-20 libclang-20-dev libelf-dev libbpf-dev libzstd-dev libcap-ng-dev pkg-config protobuf-compiler postgresql-18 postgresql-client-18
+          clang-20 --version > result/compiler
+          (cd buildspace && cargo build --release --locked -p scx_lertick)
+          cp buildspace/target/release/scx_lertick bin/base/
+          cc -Wall -Wextra -Werror -O2 bench/snap.c -lbpf -o snap
+          cp result/lag.bpf.c "$destination/src/bpf/main.bpf.c"
+          (cd buildspace && cargo build --release --locked -p scx_lertick)
+          cp buildspace/target/release/scx_lertick bin/lag/
+          cc -std=gnu11 -Wall -Wextra -Werror -O2 native-keylag/watch.c -lbpf -o watch
+          sha256sum src/bpf/main.bpf.c result/lag.bpf.c bin/{base,lag}/scx_lertick snap watch lag-check \
+            native4/compare.py native-owner/profile.py bench/{snap.c,run.py} native-wake/* native-keylag/* > result/hashes
+      - name: Balanced traced and clean comparisons on the same CPUs
+        run: |
+          set -euo pipefail
+          sudo -n env PYTHONPATH="$PYTHONPATH" PYTHONDONTWRITEBYTECODE=1 python3 -u native-keylag/study.py run "$REPLICA" | tee result/serial.log
+          python3 native-keylag/study.py read "$REPLICA" > result/summary.json
+      - name: Record final state and checksums
+        if: always()
+        run: |
+          set -euo pipefail
+          cd result
+          grep -Fx disabled /sys/kernel/sched_ext/state | tee cleanup
+          grep -Fx 0 /proc/sys/kernel/bpf_stats_enabled | tee -a cleanup
+          find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-keylag-${{ matrix.replica }}
+          path: result
+          retention-days: 30
