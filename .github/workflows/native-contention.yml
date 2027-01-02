@@ -1,0 +1,96 @@
+name: Dispatch losses after wake placement on four hosted CPUs
+on:
+  push:
+    branches: ['bench/lertick-native-contention-0102']
+    paths: ['.github/workflows/native-contention.yml', 'native-contention/**']
+permissions:
+  contents: read
+jobs:
+  measure:
+    if: github.repository == 'Denny-Lin/lertick'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 48
+    strategy:
+      fail-fast: false
+      matrix:
+        replica: [1, 2, 3]
+    env:
+      BPF_CLANG: clang-20
+      CARGO_INCREMENTAL: '0'
+      PYTHONPATH: 'bench:native4'
+      PYTHONDONTWRITEBYTECODE: '1'
+      REPLICA: ${{ matrix.replica }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Check host and replay the isolated change before building
+        run: |
+          set -euo pipefail
+          mkdir result bin bin/base bin/reuse bin/plain bin/retain
+          uname -mr | tee result/host-kernel
+          grep -E '^7\.0\..* x86_64$' result/host-kernel
+          lscpu > result/host-cpu
+          git rev-parse HEAD > result/experiment-sha
+          test "$(nproc)" = 4
+          grep -Fx disabled /sys/kernel/sched_ext/state
+          grep -Fx 0 /proc/sys/kernel/bpf_stats_enabled
+          python3 -c 'import compare; print(compare.capacity())'
+          python3 native4/compare.py selftest
+          python3 native-contention/experiment.py selftest "$REPLICA"
+          python3 native-reuse/variant.py
+          python3 native-contention/probe.py
+          cc -std=gnu11 -Wall -Wextra -Werror -O2 -Iresult native-contention/reasons.c -o reasons
+          ./reasons
+          for pair in "src/bpf/main.bpf.c plain" "result/reuse.bpf.c retain"; do
+            read -r src variant <<< "$pair"
+            diff -u "$src" "result/$variant.bpf.c" > "result/$variant.diff" || test $? = 1
+          done
+          bash native-reuse/replay.sh
+      - uses: actions/checkout@v6
+        with:
+          repository: Denny-Lin/scx
+          ref: 0bf0da8aae16474053fe8e782303be1a683be26a
+          path: reference
+          persist-credentials: false
+      - name: Build four binaries in a disposable workspace
+        run: |
+          set -euo pipefail
+          test "$(git -C reference rev-parse HEAD)" = 0bf0da8aae16474053fe8e782303be1a683be26a
+          mkdir buildspace
+          git -C reference archive HEAD | tar -xf - -C buildspace
+          destination=buildspace/scheds/experimental/scx_lertick
+          diff -ru src "$destination/src"
+          for file in Cargo.toml build.rs LICENSE; do cmp "$file" "$destination/$file"; done
+          sudo apt-get -o Acquire::Retries=3 update -qq
+          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends clang-20 llvm-20 libclang-20-dev libelf-dev libbpf-dev libzstd-dev libcap-ng-dev pkg-config protobuf-compiler postgresql-18 postgresql-client-18
+          clang-20 --version > result/compiler
+          (cd buildspace && cargo build --release --locked -p scx_lertick)
+          cp buildspace/target/release/scx_lertick bin/base/
+          for variant in reuse plain retain; do
+            cp "result/$variant.bpf.c" "$destination/src/bpf/main.bpf.c"
+            (cd buildspace && cargo build --release --locked -p scx_lertick)
+            cp buildspace/target/release/scx_lertick "bin/$variant/"
+          done
+          cc -Wall -Wextra -Werror -O2 bench/snap.c -lbpf -o snap
+          sha256sum src/bpf/main.bpf.c result/*.bpf.c bin/*/scx_lertick snap reasons \
+            bench/{run.py,snap.c} native4/compare.py native-contention/* native-reuse/* > result/hashes
+      - name: Paired clean and instrumented dispatches
+        run: |
+          set -euo pipefail
+          sudo -n env PYTHONPATH="$PYTHONPATH" PYTHONDONTWRITEBYTECODE=1 python3 -u native-contention/experiment.py run "$REPLICA" | tee result/serial.log
+          python3 native-contention/experiment.py read "$REPLICA" > result/summary.json
+      - name: Record final state and evidence checksums
+        if: always()
+        run: |
+          set -euo pipefail
+          cd result
+          grep -Fx disabled /sys/kernel/sched_ext/state | tee cleanup
+          grep -Fx 0 /proc/sys/kernel/bpf_stats_enabled | tee -a cleanup
+          find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-contention-${{ matrix.replica }}
+          path: result
+          retention-days: 30
